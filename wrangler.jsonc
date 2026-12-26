@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "party-game",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-26",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "party-game-db",
+      "database_id": "8bdcc4f7-11d9-40c3-accc-9bfe1b9a16bb",
+      "migrations_dir": "drizzle"
+    }
+  ]
+}

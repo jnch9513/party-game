@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1100 360" stroke-linejoin="round">
+<defs>
+<linearGradient id="ice" x2="0" y2="1"><stop stop-color="#d3feff"/><stop offset=".35" stop-color="#fff"/><stop offset="1" stop-color="#fff"/></linearGradient>
+<linearGradient id="gold" x2="0" y2="1"><stop stop-color="#ffb616"/><stop offset=".53" stop-color="#ffe821"/><stop offset="1" stop-color="#fff87c"/></linearGradient>
+<path id="star" d="M0 -39 Q5 -6 30 0 Q5 5 0 39 Q-5 6 -30 0 Q-5 -6 0 -39Z"/>
+
+<path id="c0" transform="translate(172 189) rotate(-11) skewX(-6) scale(.193 -.222) translate(-500 -375)" d="M160 850V659H39V548H160V370C110 359 64 349 26 342L57 226L160 252V45C160 31 155 26 141 26C128 26 86 26 47 27C61 -3 77 -51 80 -82C151 -82 199 -79 233 -60C267 -43 278 -13 278 44V281L374 306L360 417L278 397V548H366V659H278V850ZM496 776C469 652 415 537 340 466C366 449 411 408 429 388L449 410V332H532C517 175 468 61 353 -3C377 -23 421 -71 436 -94C571 -6 631 132 654 332H775C766 139 756 64 740 44C731 33 722 30 708 30C692 30 662 31 627 34C644 4 656 -42 658 -75C702 -76 744 -76 771 -72C800 -66 822 -57 843 -29C872 7 884 116 895 395V407C920 431 957 460 982 475C898 546 838 675 812 806H627V699H720C744 605 785 514 838 443H475C535 526 582 636 610 752Z"/>
+<path id="c1" transform="translate(360 159) rotate(-5) skewX(-6) scale(.193 -.222) translate(-500 -375)" d="M385 543H434V466H385ZM509 543H557V466H509ZM385 706H434V631H385ZM509 706H557V631H509ZM664 582C709 554 760 512 800 474H645V360H738V40C738 29 734 26 724 26C713 25 679 25 648 27L647 102L515 84V184H636V292H515V371H634V802H311V371H428V292H309V184H428V73L286 56L297 -62C393 -46 525 -26 649 -4V14C660 -18 670 -60 673 -91C728 -91 769 -90 801 -70C832 -52 840 -18 840 37V360H878C871 313 863 268 856 235L928 214C946 277 964 374 977 460L917 477L904 474H870L902 516C888 531 870 548 850 565C893 620 933 691 962 754L905 808L886 802H657V695H829C815 668 800 641 784 617C765 631 745 644 726 655ZM63 782V63H150V148H280V782ZM150 687H193V244H150Z"/>
+<path id="c2" transform="translate(548 148) rotate(-1) skewX(-6) scale(.193 -.222) translate(-500 -375)" d="M432 849C431 767 432 674 422 580H56V456H402C362 283 267 118 37 15C72 -11 108 -54 127 -86C340 16 448 172 503 340C581 145 697 -2 879 -86C898 -52 938 1 968 27C780 103 659 261 592 456H946V580H551C561 674 562 766 563 849Z"/>
+<path id="c3" transform="translate(736 155) rotate(4) skewX(-6) scale(.193 -.222) translate(-500 -375)" d="M516 840C470 696 391 551 302 461C328 442 375 399 394 377C440 429 485 497 526 572H563V-89H687V133H960V245H687V358H947V467H687V572H972V686H582C600 727 617 769 631 810ZM251 846C200 703 113 560 22 470C43 440 77 371 88 342C109 364 130 388 150 414V-88H271V600C308 668 341 739 367 809Z"/>
+<path id="c4" transform="translate(924 183) rotate(9) skewX(-6) scale(.193 -.222) translate(-500 -375)" d="M142 748H195V684H142ZM58 823V608H284V823ZM404 748H458V684H404ZM320 823V608H547V823ZM771 789C810 735 850 661 866 614L962 667C946 714 902 784 862 836ZM859 467C839 405 812 344 779 287C770 341 763 402 757 469L976 496L963 607L748 581C743 663 740 752 739 843H625C627 745 631 653 636 568L548 557L562 445L645 455C655 341 668 242 687 160C630 94 562 40 486 4C517 -18 553 -53 573 -80C627 -49 678 -8 725 40C760 -42 805 -88 866 -91C909 -92 961 -53 986 122C967 133 918 165 899 190C894 100 883 52 867 53C846 55 827 87 810 142C870 226 918 321 949 417ZM166 347H249V294H166ZM350 347H435V294H350ZM166 482H249V430H166ZM350 482H435V430H350ZM28 156V50H242V-90H357V50H565V156H357V206H538V570H68V206H242V156Z"/>
+</defs>
+<g fill="#ffef53" stroke="#231143" stroke-width="11"><use xlink:href="#star" transform="translate(63 108) rotate(-15) scale(1.15)"/><use xlink:href="#star" transform="translate(1017 72) rotate(14) scale(.97)"/></g>
+<g fill="#fff"><use xlink:href="#star" transform="translate(97 44) scale(.45)"/><use xlink:href="#star" transform="translate(1058 126) scale(.52)"/></g>
+<g fill="#60fbff" stroke="#21113d" stroke-width="10"><path d="M99 229L12 205L25 247L97 253Z"/><path d="M93 268L39 279L54 305Z"/><path d="M980 228L1084 191L1075 238L980 251Z"/><path d="M983 268L1056 271L1044 302Z"/></g>
+<use xlink:href="#c0" y="25" fill="#190d3c" stroke="#190d3c" stroke-width="173"/>
+<use xlink:href="#c1" y="25" fill="#190d3c" stroke="#190d3c" stroke-width="173"/>
+<use xlink:href="#c2" y="25" fill="#190d3c" stroke="#190d3c" stroke-width="173"/>
+<use xlink:href="#c3" y="25" fill="#190d3c" stroke="#190d3c" stroke-width="173"/>
+<use xlink:href="#c4" y="25" fill="#190d3c" stroke="#190d3c" stroke-width="173"/>
+<use xlink:href="#c0" y="4" fill="#190d3c" stroke="#190d3c" stroke-width="168"/>
+<use xlink:href="#c1" y="4" fill="#190d3c" stroke="#190d3c" stroke-width="168"/>
+<use xlink:href="#c2" y="4" fill="#190d3c" stroke="#190d3c" stroke-width="168"/>
+<use xlink:href="#c3" y="4" fill="#190d3c" stroke="#190d3c" stroke-width="168"/>
+<use xlink:href="#c4" y="4" fill="#190d3c" stroke="#190d3c" stroke-width="168"/>
+<use xlink:href="#c0" y="17" fill="#8438ca" stroke="#8438ca" stroke-width="112"/>
+<use xlink:href="#c1" y="17" fill="#8438ca" stroke="#8438ca" stroke-width="112"/>
+<use xlink:href="#c2" y="17" fill="#8438ca" stroke="#8438ca" stroke-width="112"/>
+<use xlink:href="#c3" y="17" fill="#8438ca" stroke="#8438ca" stroke-width="112"/>
+<use xlink:href="#c4" y="17" fill="#8438ca" stroke="#8438ca" stroke-width="112"/>
+<use xlink:href="#c0" y="1" fill="#36145c" stroke="#36145c" stroke-width="108"/>
+<use xlink:href="#c1" y="1" fill="#36145c" stroke="#36145c" stroke-width="108"/>
+<use xlink:href="#c2" y="1" fill="#36145c" stroke="#36145c" stroke-width="108"/>
+<use xlink:href="#c3" y="1" fill="#36145c" stroke="#36145c" stroke-width="108"/>
+<use xlink:href="#c4" y="1" fill="#36145c" stroke="#36145c" stroke-width="108"/>
+<use xlink:href="#c0" y="9" fill="#58bfef" stroke="#58bfef" stroke-width="28"/>
+<use xlink:href="#c1" y="9" fill="#58bfef" stroke="#58bfef" stroke-width="28"/>
+<use xlink:href="#c2" y="9" fill="#ed670f" stroke="#ed670f" stroke-width="28"/>
+<use xlink:href="#c3" y="9" fill="#ed670f" stroke="#ed670f" stroke-width="28"/>
+<use xlink:href="#c4" y="9" fill="#ed670f" stroke="#ed670f" stroke-width="28"/>
+<use xlink:href="#c0" y="0" fill="url(#ice)" stroke="url(#ice)" stroke-width="25"/>
+<use xlink:href="#c1" y="0" fill="url(#ice)" stroke="url(#ice)" stroke-width="25"/>
+<use xlink:href="#c2" y="0" fill="url(#gold)" stroke="url(#gold)" stroke-width="25"/>
+<use xlink:href="#c3" y="0" fill="url(#gold)" stroke="url(#gold)" stroke-width="25"/>
+<use xlink:href="#c4" y="0" fill="url(#gold)" stroke="url(#gold)" stroke-width="25"/>
+</svg>

@@ -1,0 +1,11 @@
+**
+!source/
+!source/game/
+!source/game/*.mjs
+!source/game/index.html
+!source/drizzle/
+!source/drizzle/*.sql
+!source/public/
+!source/public/**
+!selfhost/
+!selfhost/*.mjs
