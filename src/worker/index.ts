@@ -58,7 +58,7 @@ export default {
     const url = new URL(request.url)
 
     if (url.pathname === '/healthz') {
-      return Response.json({ ok: true, v: 8 }, { headers: { 'cache-control': 'no-store' } })
+      return Response.json({ ok: true, v: 9 }, { headers: { 'cache-control': 'no-store' } })
     }
 
     // Create a new room and initialize its Durable Object

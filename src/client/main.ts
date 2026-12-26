@@ -8,10 +8,11 @@ import { ArenaScene } from './scene'
 
 declare global {
   interface Window {
-    qrcode?: (typeNumber: number, errorCorrectionLevel: string) => {
+    PartyQR?: new (typeNumber: number, errorCorrectLevel: number) => {
       addData(data: string): void
       make(): void
-      createSvgTag(cellSize?: number, margin?: number): string
+      getModuleCount(): number
+      isDark(row: number, col: number): boolean
     }
   }
 }
@@ -125,12 +126,24 @@ function leaveRoom() {
 }
 
 function makeQrSvg(url: string): string {
-  if (!window.qrcode) return ''
+  const QR = window.PartyQR
+  if (!QR) return ''
   try {
-    const qr = window.qrcode(0, 'M')
+    const qr = new QR(-1, 0) // Auto version, Error Correction M (15%)
     qr.addData(url)
     qr.make()
-    return qr.createSvgTag(6, 2)
+    const n = qr.getModuleCount()
+    const pad = 4 // Standard 4-module quiet zone for instant iPhone/Android scan
+    const size = n + pad * 2
+    let d = ''
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        if (qr.isDark(r, c)) {
+          d += `M${c + pad},${r + pad}h1v1h-1z`
+        }
+      }
+    }
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges" role="img" aria-label="掃碼加入房間 QR Code"><rect width="${size}" height="${size}" fill="#ffffff"/><path d="${d}" fill="#090d18"/></svg>`
   } catch {
     return ''
   }
