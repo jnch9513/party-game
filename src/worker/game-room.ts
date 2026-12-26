@@ -244,7 +244,7 @@ export class GameRoom extends DurableObject {
         this.broadcastAll()
       }
     } else if (msg.type === 'draw') {
-      this.engine.handleDraw(pid, !!msg.drawn)
+      this.engine.handleDraw(pid, !!msg.drawn, now)
       this.broadcastAll()
     } else if (msg.type === 'shoot') {
       if (this.engine.handleShoot(pid, msg.yaw, msg.targetSlot, now)) {

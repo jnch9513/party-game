@@ -84,6 +84,7 @@ export interface ActorSnapshot {
   deathDir: number
   weapon: 0 | 1 | 2 // 0=none, 1=gun drawn, 2=stabbing
   action: 0 | 1 | 2 // 0=none, 1=stealing, 2=whistling
+  penalty?: boolean // exposed red alert after killing an innocent NPC
   variant: number
   // Host-only fields (stripped before sending to player phones!)
   name?: string
@@ -120,6 +121,8 @@ export interface GameEvent {
   itemLabel?: string
   points?: number
   count?: number
+  hot?: boolean
+  weapon?: 'gun' | 'stab'
 }
 
 export interface SelfPrivate {
@@ -130,12 +133,14 @@ export interface SelfPrivate {
   whistleIn: number // ms until whistle
   stabReadyIn: number // ms
   shootReadyIn: number // ms
+  penaltyIn: number // ms remaining for NPC mis-kill weapon lock + exposure
   weaponDrawn: boolean
   alive: boolean
   reason: string
   killedBy: string
   kills: number
   npcKills: number
+  feedback?: { id: number; kind: 'ok' | 'bad'; text: string }
 }
 
 export interface RoomSnapshot {
@@ -160,6 +165,8 @@ export interface RoomSnapshot {
   players: PlayerPublic[]
   actors?: ActorSnapshot[]
   takenLoot?: number[]
+  hotLootId?: number
+  dangerIds?: string[] // Host-only: alive players currently tied for lowest score
   events?: GameEvent[]
   self?: SelfPrivate
   winner?: {

@@ -72,21 +72,58 @@ assert(
   'Phone must not see other players hidden scores!'
 )
 
-// Stealing resets whistle & adds score + refills ammo at 6 points
+// Stealing resets whistle & adds score (including +1 bonus if spotlight hotLootId)
 const map = room.map
 const p1Actor = room.actors[j1.player.slot]
 const item0 = map.loot[0]
+const item0WasHot = room.hotLootId === item0.id
 p1Actor.x = item0.x
 p1Actor.z = item0.z
 assert(room.handleSteal(j1.player.id, item0.id, now))
-assert.equal(j1.player.score, item0.points)
+assert.equal(j1.player.score, item0.points + (item0WasHot ? 1 : 0))
 
-// Give p2 score higher than p3 (p3 stays at 0)
+// Stealing the current hotLootId gives +1 bonus point and rotates hotLootId immediately
+const hotId = room.hotLootId
+assert(hotId >= 0, 'Spotlight hotLootId must be active')
+const hotItem = map.loot[hotId]
+const scoreBeforeHot = j1.player.score
+p1Actor.x = hotItem.x
+p1Actor.z = hotItem.z
+assert(room.handleSteal(j1.player.id, hotItem.id, now + 100))
+assert.equal(j1.player.score, scoreBeforeHot + hotItem.points + 1, 'Spotlight loot must grant +1 bonus point')
+assert.notEqual(room.hotLootId, hotId, 'Spotlight loot must rotate immediately after being stolen')
+
+// Give p2 score higher than p3 (p3 stays at 0 -> host dangerIds flags p3, phone never sees dangerIds!)
 const p2Actor = room.actors[j2.player.slot]
-const item1 = map.loot[1]
+const item1 = map.loot.find((l) => l.id !== item0.id && l.id !== hotId)!
 p2Actor.x = item1.x
 p2Actor.z = item1.z
-assert(room.handleSteal(j2.player.id, item1.id, now))
+assert(room.handleSteal(j2.player.id, item1.id, now + 200))
+
+const hostDangerSnap = room.getSnapshot({ role: 'host' }, now + 250)
+const p1PrivacySnap = room.getSnapshot({ role: 'player', playerId: j1.player.id }, now + 250)
+assert(hostDangerSnap.dangerIds?.includes(j3.player.id), 'Host TV should flag lowest scorer in dangerIds')
+assert.equal(p1PrivacySnap.dangerIds, undefined, 'Phone must NEVER receive dangerIds!')
+
+// Test NPC mis-kill penalty: deducts 2 points, exposes actor for 5s, blocks draw/shoot/stab during lock!
+const npc = room.actors.find((a) => !a.playerId && a.alive)!
+npc.x = 0
+npc.z = -3.4
+p1Actor.x = -1.2
+p1Actor.z = -3.4
+const scoreBeforeNpcKill = j1.player.score
+const npcYaw = Math.atan2(npc.x - p1Actor.x, npc.z - p1Actor.z)
+assert(room.handleShoot(j1.player.id, npcYaw, npc.slot, now + 300))
+assert.equal(npc.alive, false)
+assert.equal(j1.player.score, Math.max(0, scoreBeforeNpcKill - RULES.NPC_KILL_PENALTY_SCORE), 'Killing innocent NPC must deduct 2 points')
+assert.equal(j1.player.npcKills, 1)
+const penalizedSnap = room.getSnapshot({ role: 'player', playerId: j1.player.id }, now + 400)
+assert(penalizedSnap.self && penalizedSnap.self.penaltyIn > 4000, 'Player must receive 5s penalty lock')
+assert(penalizedSnap.self.feedback?.kind === 'bad', 'Player must receive negative mis-kill feedback')
+assert(penalizedSnap.actors?.[j1.player.slot]?.penalty === true, 'Penalized player must be exposed on actors[]')
+room.handleDraw(j1.player.id, true, now + 500)
+assert.equal(j1.player.weaponDrawn, false, 'Cannot draw gun during NPC mis-kill penalty')
+assert.equal(room.handleStab(j1.player.id, npcYaw, undefined, now + 500), false, 'Cannot stab during NPC mis-kill penalty')
 
 // Trigger whistle on p3 after 25s idle
 now += RULES.WHISTLE_IDLE_MS + 100
@@ -113,7 +150,7 @@ assert(room.handleStab(j1.player.id, aimYaw, p2a.slot, now + 500))
 assert.equal(j2.player.alive, false)
 assert.equal(room.phase, 'result')
 assert.equal(room.winner?.id, j1.player.id)
-console.log('PASS Steal or Die rules: TV nameplates, hidden phone scores, whistle, 60s elimination, stabbing, sole survivor win')
+console.log('PASS Steal or Die rules: spotlight loot, NPC mis-kill penalty, TV dangerIds, hidden phone scores, whistle, 60s elim, stabbing, win')
 
 // 3. Full 6-player (full map) simulated bot match to completion
 const sim = new RoomEngine('SIM6')

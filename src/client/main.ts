@@ -20,21 +20,28 @@ const root = document.getElementById('app')!
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
 
 type ViewScreen = 'home' | 'join' | 'lobby' | 'arena' | 'result'
+type BannerKind = 'info' | 'ok' | 'bad' | 'kill' | 'hot'
 
 let currentScreen: ViewScreen | '' = ''
 let transport: GameTransport | null = null
 let snap: RoomSnapshot | null = null
 let isSolo = false
 let showTVNames = true
+let showTVDanger = true
+let autoDirector = true
 let thirdPerson = true
 let selectedMap: MapId = 'christmas'
 let chosenColor: string = localStorage.getItem('an_color') || PLAYER_COLORS[0]
 let chosenNick: string = localStorage.getItem('an_nick') || ''
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 let lastEventId = 0
+let lastFeedbackId = 0
 let lastTickSec = -1
 let bannerText = ''
+let bannerKind: BannerKind = 'info'
 let bannerUntil = 0
+let flashKind: '' | 'bad' | 'good' = ''
+let flashUntil = 0
 
 // Active arena runtime
 let arenaScene: ArenaScene | null = null
@@ -43,9 +50,10 @@ let rafId = 0
 let localPose = { x: 0, z: 0, yaw: 0, pitch: -0.06, spd: 0, initialized: false }
 let lastMoveSend = 0
 let lastFrameTs = 0
+let footstepAcc = 0
 let wakeLock: WakeLockSentinel | null = null
 
-function toast(msg: string, ms = 2600) {
+function toast(msg: string, ms = 2400) {
   let el = document.getElementById('toast')
   if (!el) {
     el = document.createElement('div')
@@ -58,9 +66,15 @@ function toast(msg: string, ms = 2600) {
   toastTimer = setTimeout(() => el?.classList.remove('on'), ms)
 }
 
-function showBanner(msg: string, ms = 2600) {
+function showBanner(msg: string, kind: BannerKind = 'info', ms = 2600) {
   bannerText = msg
+  bannerKind = kind
   bannerUntil = performance.now() + ms
+}
+
+function triggerFlash(kind: 'bad' | 'good', ms = 520) {
+  flashKind = kind
+  flashUntil = performance.now() + ms
 }
 
 async function requestWakeLock() {
@@ -74,11 +88,17 @@ async function requestWakeLock() {
 function cleanupArena() {
   if (rafId) cancelAnimationFrame(rafId)
   rafId = 0
+  sfx.stopBgm()
   controls?.destroy()
   controls = null
   arenaScene?.dispose()
   arenaScene = null
   localPose.initialized = false
+  if (document.pointerLockElement) {
+    try {
+      document.exitPointerLock()
+    } catch {}
+  }
 }
 
 function leaveRoom() {
@@ -88,6 +108,7 @@ function leaveRoom() {
   snap = null
   isSolo = false
   lastEventId = 0
+  lastFeedbackId = 0
   history.replaceState(null, '', '/')
   renderHome()
 }
@@ -104,6 +125,14 @@ function makeQrSvg(url: string): string {
   }
 }
 
+function findRoomZoneName(mapId: MapId, mapSize: 'compact' | 'full', x: number, z: number): string {
+  const map = getMap(mapId, mapSize)
+  for (const zone of map.zones) {
+    if (Math.abs(x - zone.x) <= zone.w && Math.abs(z - zone.z) <= zone.d) return zone.name
+  }
+  return mapId === 'christmas' ? '聖誕樹大廳' : mapId === 'office' ? '中央辦公區' : '主通道'
+}
+
 // ── Screens ──────────────────────────────────────────────────────────
 
 function renderHome() {
@@ -115,7 +144,7 @@ function renderHome() {
       <header class="brand">
         <div class="badge-pill">🎄 聖誕派對版 · STEAL OR DIE</div>
         <h1 class="title">扮嘢大作戰</h1>
-        <p class="subtitle">ACT NORMAL · 混入 NPC 人群、偷嘢保命、暗藏武器搵真人</p>
+        <p class="subtitle">ACT NORMAL · 電視導播睇戲 × 手機混入人群偷嘢暗殺</p>
       </header>
 
       <div class="home-actions">
@@ -181,13 +210,13 @@ function openRulesModal() {
   dlg.innerHTML = `
     <h2>📖 Act Normal: Steal or Die 玩法</h2>
     <ul class="rules-list">
-      <li><b>全員同款 NPC 外表</b>：入局後無人靠外型分到邊個係真人，全靠行路、停頓同偷嘢破綻認人！</li>
-      <li><b>每 60 秒淘汰最低分</b>：分數完全隱藏！要不斷搵綠色發光物品偷取（+1/+2/+3分），太耐唔偷會吹口哨露餡。</li>
-      <li><b>暗藏手槍 ＋ 近身刺殺</b>：每人起手 2 發子彈（每偷 6 分補 1 發）同埋近身匕首。拔槍／出手會當場暴露，誤殺 NPC 會白白浪費子彈！</li>
-      <li><b>體力奔跑 ＋ 第三身視角</b>：按住奔跑會快過 NPC 但好易露餡；預設第三身（可切第一身）方便睇住自己似唔似 NPC！</li>
-      <li><b>電視投影睇戲</b>：電視上帝視角會喺每個玩家頭頂顯示彩色名牌，全場睇住邊個扮戲最叻！</li>
+      <li><b>全員同款賓客外表</b>：真人同 NPC 共用同一套造型，靠行路節奏、停頓同偷嘢破綻認人！</li>
+      <li><b>每 60 秒淘汰最低分</b>：分數完全隱藏！周圍偷綠色發光物品（+1/+2/+3分），搶<b>🔥 焦點大獎光柱</b>額外 +1 分！太耐唔偷會吹口哨露餡。</li>
+      <li><b>暗藏手槍 ＋ 近身暗殺</b>：起手 2 發子彈（每偷 6 分補 1 發）＋近身匕首。<b>⚠️ 誤殺無辜 NPC 會即扣 2 分、禁武減速兼全場紅色曝光 5 秒！</b></li>
+      <li><b>流暢多點觸控</b>：左手隨意掃控浮動搖桿（內圈＝NPC 步速），右手同時轉視角、偷嘢、開槍、收槍或點一下開關奔跑！</li>
+      <li><b>電視自動導播</b>：電視上帝視角頭頂顯示彩色名牌＋實時動作標籤，發生暗殺／淘汰自動拉近鏡頭打聚光燈！</li>
     </ul>
-    <button class="btn primary" id="close-rules">明白！</button>
+    <button class="btn primary" id="close-rules">明白！即刻開玩</button>
   `
   document.body.appendChild(dlg)
   dlg.showModal()
@@ -296,6 +325,7 @@ function connectOnline(code: string, hello: { role: 'host' | 'player'; token?: s
   transport?.close()
   isSolo = false
   lastEventId = 0
+  lastFeedbackId = 0
   requestWakeLock()
 
   transport = new WebSocketTransport(code, hello, {
@@ -325,6 +355,7 @@ function startSolo(role: 'host' | 'player') {
   transport?.close()
   isSolo = true
   lastEventId = 0
+  lastFeedbackId = 0
   requestWakeLock()
   transport = new LocalSoloTransport(
     { mapId: selectedMap, role, playerName: chosenNick || '你', botCount: role === 'host' ? 5 : 4 },
@@ -338,7 +369,24 @@ function onSnapshot(nextSnap: RoomSnapshot) {
   const prevPhase = snap?.phase
   snap = nextSnap
 
-  // Handle new events for sound effects & TV banners
+  // Private immediate feedback (mis-kill penalty, real kill confirmation, jackpot steal)
+  if (!snap.host && snap.self?.feedback && snap.self.feedback.id !== lastFeedbackId) {
+    lastFeedbackId = snap.self.feedback.id
+    const fb = snap.self.feedback
+    if (fb.kind === 'bad') {
+      sfx.penalty()
+      showBanner(fb.text, 'bad', 3400)
+      triggerFlash('bad', 650)
+      arenaScene?.triggerShake(0.35)
+      arenaScene?.triggerHitmarker('bad')
+    } else {
+      showBanner(fb.text, 'ok', 2800)
+      triggerFlash('good', 480)
+      arenaScene?.triggerHitmarker('kill')
+    }
+  }
+
+  // Handle world events for spatial sound effects & TV broadcast banners
   if (snap.events) {
     for (const ev of snap.events) {
       if (ev.id <= lastEventId) continue
@@ -357,6 +405,7 @@ function onSnapshot(nextSnap: RoomSnapshot) {
     updateArenaHUD(snap)
   } else if (snap.phase === 'result') {
     if (prevPhase !== 'result') {
+      sfx.stopBgm()
       sfx.victory()
       cleanupArena()
     }
@@ -367,30 +416,58 @@ function onSnapshot(nextSnap: RoomSnapshot) {
 function handleEventFX(ev: GameEvent, s: RoomSnapshot) {
   const myActor = s.mySlot !== undefined ? s.actors?.[s.mySlot] : undefined
   const d = !s.host && myActor ? dist2(myActor.x, myActor.z, ev.x, ev.z) : 0
-  const gain = s.host ? 0.85 : clamp(1 - d / 14, 0.15, 1)
+  const gain = s.host ? 0.9 : clamp(1 - d / 15, 0.14, 1)
 
   if (ev.type === 'steal') {
-    if (s.host || d <= RULES.STEAL_SOUND_RANGE) sfx.steal(ev.points || 1, gain)
-    if (s.host && ev.points === 3) showBanner(`💎 ${ev.actorName} 偷走 ${ev.itemLabel} (+3)！`, 2200)
+    if (s.host || d <= RULES.STEAL_SOUND_RANGE) sfx.steal(ev.points || 1, gain, !!ev.hot)
+    if (s.host && (ev.hot || (ev.points ?? 0) >= 3)) {
+      showBanner(
+        ev.hot ? `🔥 ${ev.actorName} 搶走焦點大獎「${ev.itemLabel}」(+${ev.points})！` : `💎 ${ev.actorName} 偷走 ${ev.itemLabel} (+${ev.points})！`,
+        'hot',
+        2600
+      )
+    }
   } else if (ev.type === 'whistle') {
     if (s.host || d <= RULES.WHISTLE_SOUND_RANGE) sfx.whistle(gain)
   } else if (ev.type === 'shoot') {
     sfx.gunshot(gain)
+    if (!s.host && d < 6) arenaScene?.triggerShake(0.14)
   } else if (ev.type === 'stab') {
-    if (s.host || d <= 6) sfx.stab(gain)
+    if (s.host || d <= 6.5) sfx.stab(gain)
   } else if (ev.type === 'kill') {
-    sfx.gunshot(gain)
+    if (ev.weapon === 'stab') {
+      if (s.host || d <= 8) sfx.stab(gain)
+    } else {
+      sfx.gunshot(gain)
+    }
     sfx.kill()
-    showBanner(`💀 ${ev.targetName || '有人'} 被擊倒出局！`, 2800)
+    if (s.host) {
+      showBanner(
+        ev.weapon === 'stab'
+          ? `🔪 ${ev.actorName} 近身暗殺咗 ${ev.targetName}！`
+          : `💀 ${ev.actorName} 一槍淘汰咗 ${ev.targetName}！`,
+        'kill',
+        3200
+      )
+    } else {
+      showBanner(`💀 ${ev.targetName || '有人'} 被淘汰出局！`, 'kill', 2600)
+    }
   } else if (ev.type === 'npc_kill') {
-    sfx.gunshot(gain)
-    if (s.host) showBanner(`😅 ${ev.actorName} 誤殺無辜 NPC！`, 2200)
+    if (ev.weapon === 'stab') {
+      if (s.host || d <= 7) sfx.stab(gain)
+    } else {
+      sfx.gunshot(gain)
+    }
+    if (s.host) {
+      sfx.penalty()
+      showBanner(`😅 ${ev.actorName} 殺錯無辜 NPC！${ev.points ? `扣 ${ev.points} 分 · ` : ''}禁武 5 秒`, 'bad', 2800)
+    }
   } else if (ev.type === 'elim') {
     sfx.elim()
-    showBanner(`⏰ 60秒淘汰！${ev.targetName} 分數最低出局！`, 3600)
+    showBanner(`⏰ 60 秒淘汰！${ev.targetName} 分數最低出局！`, 'kill', 3800)
   } else if (ev.type === 'tie') {
     sfx.tick(true)
-    showBanner(`⚖️ 60秒結算同分！全員留低！`, 2600)
+    showBanner(`⚖️ 60 秒結算同分！全員驚險留低！`, 'info', 2800)
   }
 }
 
@@ -551,16 +628,28 @@ function renderLobby(s: RoomSnapshot) {
 
 // ── Live 3D Arena Screen ────────────────────────────────────────────
 
+function bindInstantTap(el: HTMLElement | null, handler: () => void) {
+  if (!el) return
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    sfx.unlock()
+    handler()
+  })
+}
+
 function mountArena(s: RoomSnapshot) {
   cleanupArena()
   currentScreen = 'arena'
   lastTickSec = -1
+  footstepAcc = 0
   const isTV = s.host
 
   root.innerHTML = `
     <div class="arena-wrap ${isTV ? 'tv-mode' : 'phone-mode'}" id="arena-wrap">
       <canvas id="gl-canvas"></canvas>
       <canvas id="fx-canvas"></canvas>
+      <div class="vignette" id="hud-vignette"></div>
 
       <div class="hud-top">
         <div class="hud-left">
@@ -569,7 +658,8 @@ function mountArena(s: RoomSnapshot) {
               ? `<div class="pill strong">📺 ${MAP_META[s.mapId].name}</div>
                  <div class="pill" id="hud-alive">存活 ${s.aliveCount} 人</div>`
               : `<div class="pill score-pill" id="hud-score">💰 0 分</div>
-                 <div class="pill ammo-pill" id="hud-ammo">🔫 ●●</div>`
+                 <div class="pill ammo-pill" id="hud-ammo">🔫 ●●</div>
+                 <div class="pill zone-pill" id="hud-zone">🎄 探索中</div>`
           }
         </div>
 
@@ -583,10 +673,14 @@ function mountArena(s: RoomSnapshot) {
         <div class="hud-right">
           ${
             isTV
-              ? `<button class="pill btn-pill" id="btn-names">🏷️ 名牌 ${showTVNames ? '開' : '關'}</button>`
-              : `<button class="pill btn-pill" id="btn-cam">${thirdPerson ? '3P' : '1P'}</button>`
+              ? `<button class="pill btn-pill" id="btn-names">🏷️ 名牌 ${showTVNames ? '開' : '關'}</button>
+                 <button class="pill btn-pill" id="btn-dir">🎥 導播 ${autoDirector ? '開' : '關'}</button>
+                 <button class="pill btn-pill" id="btn-danger">⚠️ 戰況 ${showTVDanger ? '開' : '關'}</button>`
+              : `<div class="pill alive-mini" id="hud-alive-p">👤 ${s.aliveCount}</div>
+                 <button class="pill btn-pill" id="btn-cam">${thirdPerson ? '3P' : '1P'}</button>`
           }
-          <button class="pill btn-pill" id="btn-mute">${sfx.muted ? '🔇' : '🔊'}</button>
+          <button class="pill btn-pill" id="btn-bgm" title="背景音樂">${sfx.bgmMuted ? '🔇🎵' : '🎵'}</button>
+          <button class="pill btn-pill" id="btn-mute" title="音效">${sfx.muted ? '🔇' : '🔊'}</button>
           <button class="pill btn-pill" id="btn-quit">✕</button>
         </div>
       </div>
@@ -602,12 +696,16 @@ function mountArena(s: RoomSnapshot) {
           : `<div class="spectate-bar" id="spectate-bar" hidden></div>
              <div class="phone-controls" id="phone-controls">
                <div class="stick-pad" id="stick-pad">
-                 <div class="stick-ring"><div class="stick-knob" id="stick-knob"></div></div>
+                 <div class="stick-ring" id="stick-ring">
+                   <div class="stick-pace-ring"></div>
+                   <div class="stick-knob" id="stick-knob"></div>
+                 </div>
                  <div class="stamina-wrap"><div class="stamina-fill" id="stamina-fill"></div></div>
                </div>
 
                <div class="act-cluster">
-                 <button class="act-btn sprint" id="act-sprint">🏃<small>奔跑</small></button>
+                 <button class="act-btn holster" id="act-holster" hidden>⬇️<small>收槍</small></button>
+                 <button class="act-btn sprint" id="act-sprint">🏃<small id="sprint-lbl">奔跑</small></button>
                  <button class="act-btn stab" id="act-stab">🔪<small id="stab-lbl">刺殺</small></button>
                  <button class="act-btn gun" id="act-gun">🔫<small id="gun-lbl">拔槍</small></button>
                  <button class="act-btn steal" id="act-steal">💎<small id="steal-lbl">偷取</small></button>
@@ -620,8 +718,15 @@ function mountArena(s: RoomSnapshot) {
   const glCanvas = document.getElementById('gl-canvas') as HTMLCanvasElement
   const fxCanvas = document.getElementById('fx-canvas') as HTMLCanvasElement
   arenaScene = new ArenaScene(glCanvas, fxCanvas)
+  sfx.startBgm(s.mapId, isTV)
 
+  document.getElementById('btn-bgm')!.onclick = () => {
+    sfx.unlock()
+    const m = sfx.toggleBgm()
+    document.getElementById('btn-bgm')!.textContent = m ? '🔇🎵' : '🎵'
+  }
   document.getElementById('btn-mute')!.onclick = () => {
+    sfx.unlock()
     const m = sfx.toggleMute()
     document.getElementById('btn-mute')!.textContent = m ? '🔇' : '🔊'
   }
@@ -636,11 +741,21 @@ function mountArena(s: RoomSnapshot) {
       showTVNames = !showTVNames
       document.getElementById('btn-names')!.textContent = `🏷️ 名牌 ${showTVNames ? '開' : '關'}`
     }
-  } else {
-    document.getElementById('btn-cam')!.onclick = () => {
-      thirdPerson = !thirdPerson
-      document.getElementById('btn-cam')!.textContent = thirdPerson ? '3P' : '1P'
+    document.getElementById('btn-dir')!.onclick = () => {
+      autoDirector = !autoDirector
+      document.getElementById('btn-dir')!.textContent = `🎥 導播 ${autoDirector ? '開' : '關'}`
     }
+    document.getElementById('btn-danger')!.onclick = () => {
+      showTVDanger = !showTVDanger
+      document.getElementById('btn-danger')!.textContent = `⚠️ 戰況 ${showTVDanger ? '開' : '關'}`
+    }
+  } else {
+    const toggleCam = () => {
+      thirdPerson = !thirdPerson
+      const b = document.getElementById('btn-cam')
+      if (b) b.textContent = thirdPerson ? '3P' : '1P'
+    }
+    bindInstantTap(document.getElementById('btn-cam'), toggleCam)
 
     const doSteal = () => {
       if (!snap || snap.phase !== 'play' || !snap.self?.alive) return
@@ -649,12 +764,16 @@ function mountArena(s: RoomSnapshot) {
       if (lootId >= 0) {
         transport?.send({ type: 'steal', lootId })
       } else {
-        toast('行近綠色發光物品先偷到', 1100)
+        toast('行近發光物品先偷到！', 1100)
       }
     }
 
     const doStab = () => {
       if (!snap || snap.phase !== 'play' || !snap.self?.alive) return
+      if (snap.self.penaltyIn > 0) {
+        toast(`誤殺懲罰中！禁武剩餘 ${Math.ceil(snap.self.penaltyIn / 1000)} 秒`, 1200)
+        return
+      }
       if (snap.self.stabReadyIn > 0) return
       const targetSlot = findTargetActor(snap, RULES.STAB_RANGE, RULES.STAB_CONE_RAD)
       transport?.send({ type: 'stab', yaw: localPose.yaw, targetSlot: targetSlot >= 0 ? targetSlot : undefined })
@@ -662,65 +781,68 @@ function mountArena(s: RoomSnapshot) {
 
     const doGunPrimary = () => {
       if (!snap || snap.phase !== 'play' || !snap.self?.alive) return
+      if (snap.self.penaltyIn > 0) {
+        toast(`誤殺懲罰中！禁武剩餘 ${Math.ceil(snap.self.penaltyIn / 1000)} 秒`, 1200)
+        return
+      }
       if (snap.self.ammo <= 0) {
-        toast('冇子彈！偷滿 6 分補一發，或者用近身刺殺', 1500)
+        toast('冇子彈！偷滿 6 分自動補 1 發，或用近身刺殺', 1500)
         return
       }
       if (!snap.self.weaponDrawn) {
+        sfx.draw()
         transport?.send({ type: 'draw', drawn: true })
         return
       }
       if (snap.self.shootReadyIn > 0) return
       const targetSlot = findTargetActor(snap, RULES.SHOOT_RANGE, 0.22)
+      arenaScene?.triggerShake(0.2)
       transport?.send({ type: 'shoot', yaw: localPose.yaw, targetSlot: targetSlot >= 0 ? targetSlot : undefined })
+    }
+
+    const doHolster = () => {
+      if (!snap || snap.phase !== 'play' || !snap.self?.alive) return
+      if (snap.self.weaponDrawn) {
+        sfx.holster()
+        transport?.send({ type: 'draw', drawn: false })
+      }
     }
 
     const doGunToggle = () => {
       if (!snap || snap.phase !== 'play' || !snap.self?.alive) return
-      transport?.send({ type: 'draw', drawn: !snap.self.weaponDrawn })
+      if (snap.self.penaltyIn > 0) return
+      const next = !snap.self.weaponDrawn
+      if (next && snap.self.ammo <= 0) return
+      if (next) sfx.draw()
+      else sfx.holster()
+      transport?.send({ type: 'draw', drawn: next })
     }
 
     const wrapEl = document.getElementById('arena-wrap')!
+    const ringEl = document.getElementById('stick-ring')
     const knobEl = document.getElementById('stick-knob')
-    controls = new GameControls(wrapEl, knobEl, {
+    controls = new GameControls(wrapEl, ringEl, knobEl, {
       onSteal: doSteal,
       onStab: doStab,
       onGunPrimary: doGunPrimary,
       onGunToggle: doGunToggle,
-      onCamToggle: () => {
-        thirdPerson = !thirdPerson
-        const b = document.getElementById('btn-cam')
-        if (b) b.textContent = thirdPerson ? '3P' : '1P'
-      },
+      onCamToggle: toggleCam,
     })
 
-    document.getElementById('act-steal')!.onclick = () => {
-      sfx.unlock()
-      doSteal()
-    }
-    document.getElementById('act-stab')!.onclick = () => {
-      sfx.unlock()
-      doStab()
-    }
-    document.getElementById('act-gun')!.onclick = () => {
-      sfx.unlock()
-      doGunPrimary()
-    }
-
-    const sprintBtn = document.getElementById('act-sprint')!
-    sprintBtn.addEventListener('pointerdown', (e) => {
-      e.preventDefault()
-      sfx.unlock()
-      if (controls) controls.sprintHeld = true
-      sprintBtn.classList.add('active')
+    // Instant multi-touch pointerdown bindings: walk + look + act ALL simultaneously!
+    bindInstantTap(document.getElementById('act-steal'), doSteal)
+    bindInstantTap(document.getElementById('act-stab'), doStab)
+    bindInstantTap(document.getElementById('act-gun'), doGunPrimary)
+    bindInstantTap(document.getElementById('act-holster'), doHolster)
+    bindInstantTap(document.getElementById('act-sprint'), () => {
+      if (!controls) return
+      if (snap?.self && snap.self.penaltyIn > 0) {
+        controls.sprintToggle = false
+        toast('誤殺暴露期間唔可以奔跑！', 1100)
+        return
+      }
+      controls.sprintToggle = !controls.sprintToggle
     })
-    const stopSprint = () => {
-      if (controls) controls.sprintHeld = false
-      sprintBtn.classList.remove('active')
-    }
-    sprintBtn.addEventListener('pointerup', stopSprint)
-    sprintBtn.addEventListener('pointercancel', stopSprint)
-    sprintBtn.addEventListener('pointerleave', stopSprint)
   }
 
   lastFrameTs = performance.now()
@@ -752,6 +874,7 @@ function arenaLoop(ts: number) {
   const dt = clamp((ts - lastFrameTs) / 1000, 0.001, 0.06)
   lastFrameTs = ts
   const map = getMap(snap.mapId, snap.mapSize)
+  let sprintingNow = false
 
   // Local client-side prediction for silky 60fps iPhone movement
   if (!snap.host && snap.mySlot !== undefined) {
@@ -766,15 +889,19 @@ function arenaLoop(ts: number) {
       const inp = controls.sample(dt)
       controls.applyLook(localPose, inp)
 
-      const canSprint = inp.sprint && snap.self.stamina > 2
-      const speedCap = canSprint ? RULES.PLAYER_SPRINT_SPEED : RULES.PLAYER_WALK_SPEED
+      const penalized = snap.self.penaltyIn > 0
+      if ((penalized || snap.self.stamina <= 2) && controls.sprintToggle) {
+        controls.sprintToggle = false
+      }
+      const canSprint = !penalized && inp.sprint && snap.self.stamina > 2
+      const baseWalk = penalized ? RULES.PLAYER_WALK_SPEED * 0.78 : RULES.PLAYER_WALK_SPEED
+      const speedCap = canSprint ? RULES.PLAYER_SPRINT_SPEED : baseWalk
       const mag = Math.hypot(inp.moveX, inp.moveZ)
-      // Gentle joystick push matches NPC pace naturally!
-      const moveSpeed = mag > 0.06 ? speedCap * clamp(mag, 0, 1) : 0
+      const moveSpeed = mag > 0.04 ? speedCap * clamp(mag, 0, 1) : 0
+      sprintingNow = canSprint && moveSpeed > baseWalk + 0.2
 
       const sinY = Math.sin(localPose.yaw)
       const cosY = Math.cos(localPose.yaw)
-      // forward = (sinY, cosY), right = (-cosY, sinY)
       const worldX = inp.moveZ * sinY - inp.moveX * cosY
       const worldZ = inp.moveZ * cosY + inp.moveX * sinY
       const wLen = Math.hypot(worldX, worldZ)
@@ -782,15 +909,26 @@ function arenaLoop(ts: number) {
       if (wLen > 0.04 && moveSpeed > 0.05) {
         moveWithCollision(map.boxes, map.halfW, map.halfD, localPose, (worldX / wLen) * moveSpeed * dt, (worldZ / wLen) * moveSpeed * dt)
         localPose.spd = moveSpeed
+        footstepAcc += moveSpeed * dt
+        if (footstepAcc >= (sprintingNow ? 1.15 : 1.35)) {
+          footstepAcc = 0
+          sfx.footstep(sprintingNow)
+        }
       } else {
         localPose.spd = 0
       }
 
-      // Soft server reconciliation (never rubber-bands unless clipped)
+      // Soft server reconciliation
       const drift = dist2(localPose.x, localPose.z, myActor.x, myActor.z)
       if (drift > 2.2) {
         localPose.x = myActor.x
         localPose.z = myActor.z
+      }
+
+      // Update current room badge
+      const zoneEl = document.getElementById('hud-zone')
+      if (zoneEl) {
+        zoneEl.textContent = `📍 ${findRoomZoneName(snap.mapId, snap.mapSize, localPose.x, localPose.z)}`
       }
 
       // Send pose to Durable Object at 20Hz
@@ -815,31 +953,68 @@ function arenaLoop(ts: number) {
   const aimTargetSlot =
     !snap.host && snap.self?.alive && snap.self.weaponDrawn ? findTargetActor(snap, RULES.SHOOT_RANGE, 0.22) : -1
   const stabTargetSlot =
-    !snap.host && snap.self?.alive && snap.self.stabReadyIn <= 0 ? findTargetActor(snap, RULES.STAB_RANGE, RULES.STAB_CONE_RAD) : -1
+    !snap.host && snap.self?.alive && snap.self.stabReadyIn <= 0 && snap.self.penaltyIn <= 0
+      ? findTargetActor(snap, RULES.STAB_RANGE, RULES.STAB_CONE_RAD)
+      : -1
 
-  // Update interactive phone button highlights smoothly every frame
+  // Update interactive phone buttons smoothly every frame
   if (!snap.host && snap.self?.alive) {
+    const penSec = Math.ceil((snap.self.penaltyIn || 0) / 1000)
+
     const stealBtn = document.getElementById('act-steal')
     const stealLbl = document.getElementById('steal-lbl')
     if (stealBtn && stealLbl) {
+      const isHot = nearLootId >= 0 && nearLootId === snap.hotLootId
       stealBtn.classList.toggle('ready', nearLootId >= 0)
-      stealLbl.textContent = nearLootId >= 0 ? `+${map.loot[nearLootId].points} 偷!` : '偷取'
+      stealBtn.classList.toggle('hot', isHot)
+      const pts = nearLootId >= 0 ? map.loot[nearLootId].points + (isHot ? 1 : 0) : 0
+      stealLbl.textContent = nearLootId >= 0 ? `${isHot ? '🔥' : ''}+${pts} 偷!` : '偷取'
     }
+
     const stabBtn = document.getElementById('act-stab')
     const stabLbl = document.getElementById('stab-lbl')
     if (stabBtn && stabLbl) {
       const cd = Math.ceil((snap.self.stabReadyIn || 0) / 1000)
-      stabBtn.classList.toggle('ready', cd <= 0 && stabTargetSlot >= 0)
-      stabBtn.classList.toggle('cooling', cd > 0)
-      stabLbl.textContent = cd > 0 ? `${cd}s` : '刺殺'
+      stabBtn.classList.toggle('ready', penSec <= 0 && cd <= 0 && stabTargetSlot >= 0)
+      stabBtn.classList.toggle('cooling', penSec > 0 || cd > 0)
+      stabLbl.textContent = penSec > 0 ? `禁武${penSec}s` : cd > 0 ? `${cd}s` : '刺殺'
     }
+
     const gunBtn = document.getElementById('act-gun')
     const gunLbl = document.getElementById('gun-lbl')
     if (gunBtn && gunLbl) {
-      gunBtn.classList.toggle('armed', snap.self.weaponDrawn)
-      gunBtn.classList.toggle('ready', snap.self.weaponDrawn && aimTargetSlot >= 0)
-      gunLbl.textContent = snap.self.ammo <= 0 ? '冇彈' : snap.self.weaponDrawn ? '開槍!' : '拔槍'
+      gunBtn.classList.toggle('armed', penSec <= 0 && snap.self.weaponDrawn)
+      gunBtn.classList.toggle('ready', penSec <= 0 && snap.self.weaponDrawn && aimTargetSlot >= 0)
+      gunBtn.classList.toggle('cooling', penSec > 0 || snap.self.ammo <= 0)
+      gunLbl.textContent = penSec > 0 ? `禁武${penSec}s` : snap.self.ammo <= 0 ? '冇彈' : snap.self.weaponDrawn ? '開槍!' : '拔槍'
     }
+
+    const holBtn = document.getElementById('act-holster')
+    if (holBtn) holBtn.hidden = !snap.self.weaponDrawn
+
+    const spBtn = document.getElementById('act-sprint')
+    const spLbl = document.getElementById('sprint-lbl')
+    if (spBtn && spLbl && controls) {
+      spBtn.classList.toggle('active', controls.sprintToggle && penSec <= 0)
+      spBtn.classList.toggle('cooling', penSec > 0)
+      spLbl.textContent = penSec > 0 ? '減速' : controls.sprintToggle ? '跑緊' : '奔跑'
+    }
+  }
+
+  // Screen Vignette (urgency heartbeat / penalty red / whistle amber / jackpot flash)
+  const vig = document.getElementById('hud-vignette')
+  if (vig) {
+    const elimSec = Math.max(0, Math.ceil((snap.nextElimAt - snap.now) / 1000))
+    const urgent = snap.phase === 'play' && elimSec <= 10
+    const penalized = !snap.host && !!snap.self?.alive && snap.self.penaltyIn > 0
+    const whistleWarn = !snap.host && !!snap.self?.alive && snap.phase === 'play' && snap.self.whistleIn <= 6000
+    const nowPerf = performance.now()
+    const flashingBad = flashKind === 'bad' && nowPerf < flashUntil
+    const flashingGood = flashKind === 'good' && nowPerf < flashUntil
+    vig.classList.toggle('urgent', urgent && !penalized && !flashingBad)
+    vig.classList.toggle('penalty', penalized || flashingBad)
+    vig.classList.toggle('whistle', whistleWarn && !penalized && !flashingBad)
+    vig.classList.toggle('good', flashingGood && !penalized)
   }
 
   // Banner auto-hide
@@ -847,7 +1022,7 @@ function arenaLoop(ts: number) {
   if (bannerEl) {
     const show = performance.now() < bannerUntil && bannerText
     bannerEl.textContent = show ? bannerText : ''
-    bannerEl.classList.toggle('on', !!show)
+    bannerEl.className = `banner-box ${show ? 'on' : ''} kind-${bannerKind}`
   }
 
   arenaScene.render(
@@ -855,7 +1030,10 @@ function arenaLoop(ts: number) {
       snap,
       isTV: snap.host,
       showTVNames,
+      showTVDanger,
+      autoDirector,
       thirdPerson,
+      sprinting: sprintingNow,
       localPose: !snap.host ? localPose : undefined,
       nearLootId,
       aimTargetSlot,
@@ -868,27 +1046,27 @@ function arenaLoop(ts: number) {
 }
 
 function updateArenaHUD(s: RoomSnapshot) {
-  // Countdown overlay
   const cdEl = document.getElementById('hud-countdown')
   if (cdEl) {
     if (s.phase === 'countdown') {
       const sec = Math.max(1, Math.ceil((s.countdownEnd - s.now) / 1000))
-      cdEl.innerHTML = `<div class="cd-num">${sec}</div><div class="cd-sub">${s.host ? '準備睇戲 · 頭頂名牌已開啟' : '扮好 NPC · 每 60 秒淘汰最低分！'}</div>`
+      cdEl.innerHTML = `<div class="cd-num">${sec}</div><div class="cd-sub">${s.host ? '📺 自動導播就緒 · 頭頂彩色名牌已開啟' : '🎭 扮好賓客 · 搶🔥焦點大獎 · 唔好殺錯無辜 NPC！'}</div>`
       cdEl.classList.add('on')
     } else {
       cdEl.classList.remove('on')
     }
   }
 
-  // 60-second elimination clock
+  // 60-second elimination clock + dynamic BGM tension
   const elimSec = Math.max(0, Math.ceil((s.nextElimAt - s.now) / 1000))
   const clockNum = document.getElementById('clock-num')
   const clockBox = document.getElementById('hud-clock')
+  const urgent = s.phase === 'play' && elimSec <= 12
+  sfx.setBgmUrgent(urgent)
   if (clockNum && clockBox) {
     clockNum.textContent = s.phase === 'countdown' ? '60s' : `${elimSec}s`
-    const urgent = s.phase === 'play' && elimSec <= 10
-    clockBox.classList.toggle('urgent', urgent)
-    if (urgent && elimSec !== lastTickSec && elimSec <= 5 && elimSec > 0) {
+    clockBox.classList.toggle('urgent', s.phase === 'play' && elimSec <= 10)
+    if (s.phase === 'play' && elimSec !== lastTickSec && elimSec <= 5 && elimSec > 0) {
       lastTickSec = elimSec
       sfx.tick(true)
     }
@@ -898,42 +1076,42 @@ function updateArenaHUD(s: RoomSnapshot) {
     const aliveEl = document.getElementById('hud-alive')
     if (aliveEl) aliveEl.textContent = `存活 ${s.aliveCount} / ${s.players.length}`
 
-    // TV Roster pills
+    const dangerSet = new Set(s.dangerIds ?? [])
+    const showDanger = showTVDanger && s.phase === 'play' && elimSec <= 25
     const rosterEl = document.getElementById('tv-roster')
     if (rosterEl) {
       rosterEl.innerHTML = s.players
-        .map(
-          (p) =>
-            `<span class="tv-chip ${p.alive ? '' : 'dead'}" style="border-color:${p.color}"><i style="background:${p.color}"></i>${esc(p.name)}</span>`
-        )
+        .map((p) => {
+          const isDanger = p.alive && showDanger && dangerSet.has(p.id)
+          return `<span class="tv-chip ${p.alive ? '' : 'dead'} ${isDanger ? 'danger' : ''}" style="border-color:${p.color}"><i style="background:${p.color}"></i>${esc(p.name)}${isDanger ? ' ⚠️' : ''}</span>`
+        })
         .join('')
     }
 
-    // TV Live drama feed
     const feedEl = document.getElementById('tv-feed')
     if (feedEl && s.events) {
       const rows = s.events
-        .slice(-4)
+        .slice(-5)
         .reverse()
         .map((e) => {
           const text =
             e.type === 'steal'
-              ? `💎 ${e.actorName} 偷咗 ${e.itemLabel} (+${e.points})`
+              ? `${e.hot ? '🔥' : '💎'} ${e.actorName} 偷咗 ${e.itemLabel} (+${e.points})`
               : e.type === 'kill'
-                ? `💀 ${e.actorName} 淘汰咗 ${e.targetName}！`
+                ? `${e.weapon === 'stab' ? '🔪' : '💀'} ${e.actorName} 淘汰咗 ${e.targetName}！`
                 : e.type === 'npc_kill'
-                  ? `😅 ${e.actorName} 誤殺無辜 NPC`
+                  ? `❌ ${e.actorName} 殺錯無辜 NPC${e.points ? ` (-${e.points}分)` : ''}`
                   : e.type === 'whistle'
-                    ? `🎵 ${e.actorName} 忍唔住吹口哨`
+                    ? `🎵 ${e.actorName} 太耐唔偷忍唔住吹口哨`
                     : e.type === 'elim'
-                      ? `⏰ 60秒淘汰：${e.targetName} 出局`
+                      ? `⏰ 60秒淘汰：${e.targetName} 最低分出局！`
                       : e.type === 'tie'
-                        ? `⚖️ 盤點同分，無人出局`
+                        ? `⚖️ 盤點同分，全員驚險留低！`
                         : `🔫 ${e.actorName} 開咗一槍`
-          return `<div class="feed-row">${esc(text)}</div>`
+          return `<div class="feed-row type-${e.type}">${esc(text)}</div>`
         })
         .join('')
-      feedEl.innerHTML = rows || '<div class="feed-row muted">留意邊個行路最可疑…</div>'
+      feedEl.innerHTML = rows || '<div class="feed-row muted">👀 留意邊個行路最可疑、邊個去搶🔥焦點大獎…</div>'
     }
     return
   }
@@ -944,16 +1122,30 @@ function updateArenaHUD(s: RoomSnapshot) {
   const scoreEl = document.getElementById('hud-score')
   if (scoreEl) scoreEl.textContent = `💰 ${self.score} 分`
   const ammoEl = document.getElementById('hud-ammo')
-  if (ammoEl) ammoEl.textContent = `🔫 ${'●'.repeat(self.ammo)}${'○'.repeat(Math.max(0, self.maxAmmo - self.ammo))}`
+  if (ammoEl) {
+    const rem = RULES.AMMO_REFILL_SCORE - (self.score % RULES.AMMO_REFILL_SCORE)
+    const pips = `${'●'.repeat(self.ammo)}${'○'.repeat(Math.max(0, self.maxAmmo - self.ammo))}`
+    ammoEl.textContent = self.ammo < self.maxAmmo ? `🔫 ${pips} (+${rem}分補彈)` : `🔫 ${pips}`
+  }
+  const aliveP = document.getElementById('hud-alive-p')
+  if (aliveP) aliveP.textContent = `👤 ${s.aliveCount}`
   const stamEl = document.getElementById('stamina-fill')
   if (stamEl) stamEl.style.width = `${self.stamina}%`
 
   const whistleEl = document.getElementById('hud-whistle')
   if (whistleEl) {
     const ws = Math.ceil(self.whistleIn / 1000)
-    const warn = s.phase === 'play' && self.alive && ws <= 6
-    whistleEl.textContent = warn ? `🎵 ${ws} 秒後吹口哨！快去偷嘢` : ''
-    whistleEl.classList.toggle('on', warn)
+    const penSec = Math.ceil(self.penaltyIn / 1000)
+    if (s.phase === 'play' && self.alive && penSec > 0) {
+      whistleEl.textContent = `🚨 誤殺 NPC 曝光中！禁武減速 ${penSec} 秒`
+      whistleEl.className = 'whistle-warn on bad'
+    } else if (s.phase === 'play' && self.alive && ws <= 6) {
+      whistleEl.textContent = `🎵 ${ws} 秒後吹口哨露餡！快去偷嘢`
+      whistleEl.className = 'whistle-warn on'
+    } else {
+      whistleEl.textContent = ''
+      whistleEl.className = 'whistle-warn'
+    }
   }
 
   const controlsEl = document.getElementById('phone-controls')

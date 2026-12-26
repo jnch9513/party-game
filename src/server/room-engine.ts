@@ -33,6 +33,8 @@ export interface InternalPlayer {
   lastStabAt: number
   kills: number
   npcKills: number
+  penaltyUntil: number
+  feedback?: { id: number; kind: 'ok' | 'bad'; text: string }
   reason: string
   killedBy: string
   eliminatedAt: number
@@ -89,6 +91,8 @@ export class RoomEngine {
   players: InternalPlayer[] = []
   actors: InternalActor[] = []
   takenLoot = new Map<number, number>() // lootId -> respawnAt
+  hotLootId = -1
+  nextHotLootAt = 0
   events: GameEvent[] = []
   nextEventId = 1
   winner: RoomSnapshot['winner'] | undefined
@@ -171,6 +175,7 @@ export class RoomEngine {
       lastStabAt: 0,
       kills: 0,
       npcKills: 0,
+      penaltyUntil: 0,
       reason: '',
       killedBy: '',
       eliminatedAt: 0,
@@ -254,6 +259,7 @@ export class RoomEngine {
         lastStabAt: 0,
         kills: 0,
         npcKills: 0,
+        penaltyUntil: 0,
         reason: '',
         killedBy: '',
         eliminatedAt: 0,
@@ -309,6 +315,8 @@ export class RoomEngine {
       p.lastStabAt = 0
       p.kills = 0
       p.npcKills = 0
+      p.penaltyUntil = 0
+      p.feedback = undefined
       p.reason = ''
       p.killedBy = ''
       p.eliminatedAt = 0
@@ -341,7 +349,7 @@ export class RoomEngine {
         weaponUntil: 0,
         action: 0,
         actionUntil: 0,
-        variant: Math.floor(this.rng() * 6),
+        variant: Math.floor(this.rng() * 8),
         wpIndex: wpIdx,
         path: [wpIdx],
         pathPos: 0,
@@ -350,7 +358,24 @@ export class RoomEngine {
       }
     })
 
+    this.rotateHotLoot(this.roundStart)
     return { ok: true }
+  }
+
+  private rotateHotLoot(now: number) {
+    const map = this.map
+    const avail = map.loot.filter((item) => !this.takenLoot.has(item.id) && item.id !== this.hotLootId)
+    const pool = avail.length > 0 ? avail : map.loot.filter((item) => !this.takenLoot.has(item.id))
+    if (pool.length === 0) {
+      this.hotLootId = -1
+      this.nextHotLootAt = now + 5000
+      return
+    }
+    // Prefer higher-value items (points >= 2) so spotlight loot creates dramatic hotspots
+    const highVal = pool.filter((item) => item.points >= 2)
+    const pickFrom = highVal.length > 0 ? highVal : pool
+    this.hotLootId = pickFrom[Math.floor(this.rng() * pickFrom.length)].id
+    this.nextHotLootAt = now + RULES.HOT_LOOT_ROTATE_MS
   }
 
   private pushEvent(ev: Omit<GameEvent, 'id'>) {
@@ -447,6 +472,10 @@ export class RoomEngine {
     // Respawn taken loot
     for (const [lootId, at] of this.takenLoot.entries()) {
       if (now >= at) this.takenLoot.delete(lootId)
+    }
+
+    if (now >= this.nextHotLootAt || this.hotLootId < 0 || this.takenLoot.has(this.hotLootId)) {
+      this.rotateHotLoot(now)
     }
 
     // Step NPCs and AI bots
@@ -627,8 +656,13 @@ export class RoomEngine {
     if (![x, z, yaw, spd].every(Number.isFinite)) return
 
     const map = this.map
-    const canSprint = sprint && p.stamina > 2
-    const maxSpeed = canSprint ? RULES.PLAYER_SPRINT_SPEED : RULES.PLAYER_WALK_SPEED
+    const inPenalty = p.penaltyUntil > now
+    const canSprint = sprint && p.stamina > 2 && !inPenalty
+    const maxSpeed = canSprint
+      ? RULES.PLAYER_SPRINT_SPEED
+      : inPenalty
+        ? RULES.PLAYER_WALK_SPEED * 0.78
+        : RULES.PLAYER_WALK_SPEED
     const dx = x - actor.x
     const dz = z - actor.z
     const dist = Math.hypot(dx, dz)
@@ -670,17 +704,33 @@ export class RoomEngine {
     if (!item) return false
     if (dist2(actor.x, actor.z, item.x, item.z) > RULES.STEAL_RANGE + 0.35) return false
 
+    const isHot = lootId === this.hotLootId
+    const gained = item.points + (isHot ? 1 : 0)
     this.takenLoot.set(lootId, now + RULES.LOOT_RESPAWN_MS)
-    p.score += item.points
+    if (isHot) this.rotateHotLoot(now)
+    p.score += gained
     p.lastStealAt = now
     actor.action = 1
     actor.actionUntil = now + 650
 
     // Reward bonus bullet every AMMO_REFILL_SCORE points
     const newTier = Math.floor(p.score / RULES.AMMO_REFILL_SCORE)
+    let gotAmmo = false
     if (newTier > p.ammoEarnedTier) {
+      const before = p.ammo
       p.ammo = Math.min(RULES.MAX_AMMO, p.ammo + (newTier - p.ammoEarnedTier))
       p.ammoEarnedTier = newTier
+      gotAmmo = p.ammo > before
+    }
+
+    if (isHot || gotAmmo) {
+      p.feedback = {
+        id: this.nextEventId,
+        kind: 'ok',
+        text: isHot
+          ? `🔥 搶走焦點大獎「${item.label}」+${gained} 分${gotAmmo ? ' · 🔫 +1彈' : ''}！`
+          : `🔫 偷滿分數！補充 1 發子彈！`,
+      }
     }
 
     this.pushEvent({
@@ -690,15 +740,17 @@ export class RoomEngine {
       z: item.z,
       actorName: p.name,
       itemLabel: item.label,
-      points: item.points,
+      points: gained,
+      ...(isHot ? { hot: true } : {}),
     })
     return true
   }
 
-  handleDraw(playerId: string, drawn: boolean) {
+  handleDraw(playerId: string, drawn: boolean, now = Date.now()) {
     if (this.phase !== 'play') return
     const p = this.players.find((q) => q.id === playerId)
     if (!p || !p.alive) return
+    if (drawn && p.penaltyUntil > now) return
     p.weaponDrawn = drawn && p.ammo > 0
     const actor = this.actors[p.slot]
     if (actor && actor.alive) {
@@ -744,10 +796,35 @@ export class RoomEngine {
     return best
   }
 
+  private applyNpcPenalty(p: InternalPlayer, actor: InternalActor, hit: InternalActor, weapon: 'gun' | 'stab', now: number) {
+    p.npcKills++
+    const lost = Math.min(p.score, RULES.NPC_KILL_PENALTY_SCORE)
+    p.score = Math.max(0, p.score - RULES.NPC_KILL_PENALTY_SCORE)
+    p.penaltyUntil = now + RULES.NPC_KILL_PENALTY_MS
+    p.weaponDrawn = false
+    p.feedback = {
+      id: this.nextEventId,
+      kind: 'bad',
+      text: `❌ 殺錯無辜 NPC！${lost > 0 ? `扣 ${lost} 分 · ` : ''}禁武暴露 ${RULES.NPC_KILL_PENALTY_MS / 1000} 秒`,
+    }
+    this.pushEvent({
+      at: now,
+      type: 'npc_kill',
+      x: actor.x,
+      z: actor.z,
+      tx: hit.x,
+      tz: hit.z,
+      actorName: p.name,
+      points: lost,
+      weapon,
+    })
+  }
+
   handleShoot(playerId: string, aimYaw: number, targetSlot?: number, now = Date.now()): boolean {
     if (this.phase !== 'play') return false
     const p = this.players.find((q) => q.id === playerId)
     if (!p || !p.alive || p.ammo <= 0) return false
+    if (p.penaltyUntil > now) return false
     if (now - p.lastShootAt < RULES.SHOOT_COOLDOWN_MS) return false
 
     const actor = this.actors[p.slot]
@@ -774,6 +851,7 @@ export class RoomEngine {
           victim.killedBy = p.name
           victim.eliminatedAt = now
           p.kills++
+          p.feedback = { id: this.nextEventId, kind: 'ok', text: `🎯 一槍淘汰真人：${victim.name}！` }
           this.pushEvent({
             at: now,
             type: 'kill',
@@ -783,20 +861,12 @@ export class RoomEngine {
             tz: hit.z,
             actorName: p.name,
             targetName: victim.name,
+            weapon: 'gun',
           })
           this.checkWin(now)
         }
       } else {
-        p.npcKills++
-        this.pushEvent({
-          at: now,
-          type: 'npc_kill',
-          x: actor.x,
-          z: actor.z,
-          tx: hit.x,
-          tz: hit.z,
-          actorName: p.name,
-        })
+        this.applyNpcPenalty(p, actor, hit, 'gun', now)
       }
     } else {
       const ex = actor.x + Math.sin(aimYaw) * 9
@@ -809,6 +879,7 @@ export class RoomEngine {
         tx: ex,
         tz: ez,
         actorName: p.name,
+        weapon: 'gun',
       })
     }
     return true
@@ -818,6 +889,7 @@ export class RoomEngine {
     if (this.phase !== 'play') return false
     const p = this.players.find((q) => q.id === playerId)
     if (!p || !p.alive) return false
+    if (p.penaltyUntil > now) return false
     if (now - p.lastStabAt < RULES.STAB_COOLDOWN_MS) return false
 
     const actor = this.actors[p.slot]
@@ -842,6 +914,7 @@ export class RoomEngine {
           victim.killedBy = p.name
           victim.eliminatedAt = now
           p.kills++
+          p.feedback = { id: this.nextEventId, kind: 'ok', text: `🔪 無聲暗殺真人：${victim.name}！` }
           this.pushEvent({
             at: now,
             type: 'kill',
@@ -851,20 +924,12 @@ export class RoomEngine {
             tz: hit.z,
             actorName: p.name,
             targetName: victim.name,
+            weapon: 'stab',
           })
           this.checkWin(now)
         }
       } else {
-        p.npcKills++
-        this.pushEvent({
-          at: now,
-          type: 'npc_kill',
-          x: actor.x,
-          z: actor.z,
-          tx: hit.x,
-          tz: hit.z,
-          actorName: p.name,
-        })
+        this.applyNpcPenalty(p, actor, hit, 'stab', now)
       }
     } else {
       this.pushEvent({
@@ -873,6 +938,7 @@ export class RoomEngine {
         x: actor.x,
         z: actor.z,
         actorName: p.name,
+        weapon: 'stab',
       })
     }
     return true
@@ -903,6 +969,19 @@ export class RoomEngine {
         : {}),
     }))
 
+    // Host-only: compute who is currently in the elimination danger zone (lowest score)
+    let dangerIds: string[] | undefined
+    if (isHost && this.phase === 'play') {
+      const alivePlayers = this.players.filter((p) => p.alive)
+      if (alivePlayers.length >= 2) {
+        const minScore = Math.min(...alivePlayers.map((p) => p.score))
+        const maxScore = Math.max(...alivePlayers.map((p) => p.score))
+        if (maxScore > minScore) {
+          dangerIds = alivePlayers.filter((p) => p.score === minScore).map((p) => p.id)
+        }
+      }
+    }
+
     const base: RoomSnapshot = {
       type: 'state',
       code: this.code,
@@ -923,12 +1002,14 @@ export class RoomEngine {
       me: me?.id,
       mySlot: me ? me.slot : undefined,
       players,
+      ...(dangerIds ? { dangerIds } : {}),
       winner: this.winner,
     }
 
     if (this.phase === 'countdown' || this.phase === 'play' || this.phase === 'result') {
       base.actors = this.actors.map((a): ActorSnapshot => {
         const owner = a.playerId ? this.players.find((p) => p.id === a.playerId) : undefined
+        const penalized = !!owner && owner.penaltyUntil > now
         return {
           i: a.slot,
           x: +a.x.toFixed(2),
@@ -940,6 +1021,7 @@ export class RoomEngine {
           deathDir: +a.deathDir.toFixed(2),
           weapon: a.weapon,
           action: a.action,
+          ...(penalized ? { penalty: true } : {}),
           variant: a.variant,
           // TV Host gets crisp player nameplates above every human/bot player!
           // Phones NEVER receive other players' identity!
@@ -955,6 +1037,7 @@ export class RoomEngine {
       })
 
       base.takenLoot = Array.from(this.takenLoot.keys())
+      base.hotLootId = this.hotLootId
       base.events = this.events.map((e) => {
         if (isHost || revealAll) return e
         // Strip secret identities from live phone feed so phones can't cheat
@@ -975,12 +1058,14 @@ export class RoomEngine {
         whistleIn: Math.max(0, whistleTarget - now),
         stabReadyIn: Math.max(0, me.lastStabAt + RULES.STAB_COOLDOWN_MS - now),
         shootReadyIn: Math.max(0, me.lastShootAt + RULES.SHOOT_COOLDOWN_MS - now),
+        penaltyIn: Math.max(0, me.penaltyUntil - now),
         weaponDrawn: me.weaponDrawn,
         alive: me.alive,
         reason: me.reason,
         killedBy: me.killedBy,
         kills: me.kills,
         npcKills: me.npcKills,
+        feedback: me.feedback,
       }
     }
 

@@ -26,6 +26,9 @@ export const RULES = {
   DEFAULT_CAP: 7,
   STEAL_SOUND_RANGE: 8.5,
   WHISTLE_SOUND_RANGE: 11.0,
+  NPC_KILL_PENALTY_SCORE: 2, // Lose 2 hidden points when killing an innocent NPC
+  NPC_KILL_PENALTY_MS: 5_000, // 5s weapon lock + red exposure + no sprint
+  HOT_LOOT_ROTATE_MS: 18_000, // Spotlight bonus loot rotates every 18s
 } as const
 
 export const wrapAngle = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a))

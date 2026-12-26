@@ -132,7 +132,7 @@ export class LocalSoloTransport implements GameTransport {
     } else if (this.playerId) {
       if (msg.type === 'move') this.engine.handleMove(this.playerId, msg.x, msg.z, msg.yaw, msg.spd, msg.sprint, now)
       else if (msg.type === 'steal') this.engine.handleSteal(this.playerId, msg.lootId, now)
-      else if (msg.type === 'draw') this.engine.handleDraw(this.playerId, msg.drawn)
+      else if (msg.type === 'draw') this.engine.handleDraw(this.playerId, msg.drawn, now)
       else if (msg.type === 'shoot') this.engine.handleShoot(this.playerId, msg.yaw, msg.targetSlot, now)
       else if (msg.type === 'stab') this.engine.handleStab(this.playerId, msg.yaw, msg.targetSlot, now)
     }
