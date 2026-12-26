@@ -114,6 +114,9 @@ function cleanupArena() {
 }
 
 function leaveRoom() {
+  if (!isSolo && snap && !snap.host) {
+    transport?.send({ type: 'leave' })
+  }
   cleanupArena()
   transport?.close()
   transport = null

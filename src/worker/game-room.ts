@@ -1,11 +1,13 @@
 import { DurableObject } from 'cloudflare:workers'
-import { RoomEngine } from '../server/room-engine'
+import { RoomEngine, type PersistedRoomState } from '../server/room-engine'
 import type { ClientMsg } from '../shared/types'
 
 interface SocketMeta {
-  role: 'host' | 'player'
+  role: 'host' | 'player' | 'replaced'
   playerId?: string
   token?: string
+  name?: string
+  color?: string
 }
 
 export class GameRoom extends DurableObject {
@@ -15,6 +17,10 @@ export class GameRoom extends DurableObject {
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env)
+    try {
+      this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
+    } catch {}
+
     ctx.blockConcurrencyWhile(async () => {
       this.ctx.storage.sql.exec(`
         CREATE TABLE IF NOT EXISTS room_meta (
@@ -22,31 +28,68 @@ export class GameRoom extends DurableObject {
           v TEXT NOT NULL
         )
       `)
-      const row = this.ctx.storage.sql
-        .exec<{ v: string }>("SELECT v FROM room_meta WHERE k = 'init'")
+
+      const stateRow = this.ctx.storage.sql
+        .exec<{ v: string }>("SELECT v FROM room_meta WHERE k = 'state'")
         .toArray()[0]
-      if (row) {
+
+      if (stateRow) {
         try {
-          const saved = JSON.parse(row.v) as { code: string; hostToken: string }
-          this.engine = new RoomEngine(saved.code, saved.hostToken)
+          const saved = JSON.parse(stateRow.v) as PersistedRoomState
+          this.engine = RoomEngine.fromPersistedState(saved)
           this.initialized = true
         } catch {}
+      }
+
+      if (!this.engine) {
+        const initRow = this.ctx.storage.sql
+          .exec<{ v: string }>("SELECT v FROM room_meta WHERE k = 'init'")
+          .toArray()[0]
+        if (initRow) {
+          try {
+            const saved = JSON.parse(initRow.v) as { code: string; hostToken: string }
+            this.engine = new RoomEngine(saved.code, saved.hostToken)
+            this.initialized = true
+          } catch {}
+        }
+      }
+
+      if (this.engine) {
+        this.reconcileWebSocketsOnWake()
       }
     })
   }
 
-  private persistInit(code: string, hostToken: string) {
+  private persistState() {
+    if (!this.engine) return
     this.ctx.storage.sql.exec(
-      "INSERT OR REPLACE INTO room_meta (k, v) VALUES ('init', ?)",
-      JSON.stringify({ code, hostToken })
+      "INSERT OR REPLACE INTO room_meta (k, v) VALUES ('state', ?)",
+      JSON.stringify(this.engine.toPersistedState())
     )
   }
 
-  private ensureEngine(code: string): RoomEngine {
-    if (!this.engine) {
-      this.engine = new RoomEngine(code)
+  private reconcileWebSocketsOnWake() {
+    if (!this.engine) return
+    const activePlayerIds = new Set<string>()
+    for (const ws of this.ctx.getWebSockets()) {
+      const meta = ws.deserializeAttachment() as SocketMeta | null
+      if (!meta || meta.role !== 'player' || !meta.playerId) continue
+      activePlayerIds.add(meta.playerId)
+      // Defense in depth: if a hibernated player socket exists but wasn't in persisted state yet, restore it
+      if (this.engine.phase === 'lobby' && meta.token) {
+        this.engine.ensureHydratedPlayer({
+          id: meta.playerId,
+          token: meta.token,
+          name: meta.name,
+          color: meta.color,
+        })
+      }
     }
-    return this.engine
+    for (const p of this.engine.players) {
+      if (!p.bot) {
+        p.connected = activePlayerIds.has(p.id)
+      }
+    }
   }
 
   private startLoop() {
@@ -66,6 +109,7 @@ export class GameRoom extends DurableObject {
         this.broadcastAll()
       }
       if (this.engine.phase === 'lobby' || this.engine.phase === 'result') {
+        this.persistState()
         this.stopLoop()
       }
     }, 50) // 20Hz real-time tick!
@@ -81,7 +125,7 @@ export class GameRoom extends DurableObject {
   private sendSnapshot(ws: WebSocket) {
     if (!this.engine) return
     const meta = ws.deserializeAttachment() as SocketMeta | null
-    if (!meta) return
+    if (!meta || meta.role === 'replaced') return
     const snap = this.engine.getSnapshot(
       meta.role === 'host' ? { role: 'host' } : { role: 'player', playerId: meta.playerId },
       Date.now()
@@ -97,7 +141,7 @@ export class GameRoom extends DurableObject {
     const hostSnapStr = JSON.stringify(this.engine.getSnapshot({ role: 'host' }, now))
     for (const ws of this.ctx.getWebSockets()) {
       const meta = ws.deserializeAttachment() as SocketMeta | null
-      if (!meta) continue
+      if (!meta || meta.role === 'replaced') continue
       try {
         if (meta.role === 'host') {
           ws.send(hostSnapStr)
@@ -121,7 +165,7 @@ export class GameRoom extends DurableObject {
         this.engine.mapId = body.mapId
       }
       this.initialized = true
-      this.persistInit(code, hostToken)
+      this.persistState()
       await this.ctx.storage.setAlarm(Date.now() + 6 * 3600_000)
       return Response.json({ ok: true, code, hostToken })
     }
@@ -147,6 +191,12 @@ export class GameRoom extends DurableObject {
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     if (!this.engine || typeof raw !== 'string') return
+    if (raw === 'ping') {
+      try {
+        ws.send('pong')
+      } catch {}
+      return
+    }
     if (raw.length > 4096) return
 
     let msg: ClientMsg
@@ -185,7 +235,27 @@ export class GameRoom extends DurableObject {
         return
       }
       const p = res.player
-      ws.serializeAttachment({ role: 'player', playerId: p.id, token: p.token } satisfies SocketMeta)
+
+      // Cleanly close any stale previous WebSocket belonging to this SAME player so its close event won't mark them offline
+      for (const other of this.ctx.getWebSockets()) {
+        if (other === ws) continue
+        const otherMeta = other.deserializeAttachment() as SocketMeta | null
+        if (otherMeta?.role === 'player' && otherMeta.playerId === p.id) {
+          try {
+            other.serializeAttachment({ role: 'replaced' } satisfies SocketMeta)
+            other.close(4009, 'Replaced by newer connection')
+          } catch {}
+        }
+      }
+
+      ws.serializeAttachment({
+        role: 'player',
+        playerId: p.id,
+        token: p.token,
+        name: p.name,
+        color: p.color,
+      } satisfies SocketMeta)
+      this.persistState()
       ws.send(JSON.stringify({ type: 'welcome', role: 'player', code: this.engine.code, playerId: p.id, token: p.token }))
       this.broadcastAll()
       if (this.engine.phase === 'countdown' || this.engine.phase === 'play') this.startLoop()
@@ -193,7 +263,7 @@ export class GameRoom extends DurableObject {
     }
 
     const meta = ws.deserializeAttachment() as SocketMeta | null
-    if (!meta) return
+    if (!meta || meta.role === 'replaced') return
 
     const now = Date.now()
 
@@ -201,18 +271,21 @@ export class GameRoom extends DurableObject {
     if (meta.role === 'host') {
       if (msg.type === 'config') {
         this.engine.setConfig({ mapId: msg.mapId, cap: msg.cap, botFill: msg.botFill })
+        this.persistState()
         this.broadcastAll()
       } else if (msg.type === 'kick') {
         this.engine.kickPlayer(msg.playerId)
         for (const s of this.ctx.getWebSockets()) {
           const sm = s.deserializeAttachment() as SocketMeta | null
-          if (sm?.playerId === msg.playerId) {
+          if (sm?.role === 'player' && sm.playerId === msg.playerId) {
             try {
+              s.serializeAttachment({ role: 'replaced' } satisfies SocketMeta)
               s.send(JSON.stringify({ type: 'error', message: '你已被主持移出房間' }))
               s.close(4003, 'Kicked')
             } catch {}
           }
         }
+        this.persistState()
         this.broadcastAll()
       } else if (msg.type === 'start') {
         const res = this.engine.startMatch(now)
@@ -220,11 +293,13 @@ export class GameRoom extends DurableObject {
           ws.send(JSON.stringify({ type: 'error', message: res.error }))
           return
         }
+        this.persistState()
         this.broadcastAll()
         this.startLoop()
       } else if (msg.type === 'lobby') {
         this.stopLoop()
         this.engine.returnToLobby()
+        this.persistState()
         this.broadcastAll()
       }
       return
@@ -234,8 +309,27 @@ export class GameRoom extends DurableObject {
     const pid = meta.playerId
     if (!pid) return
 
-    if (msg.type === 'profile') {
+    if (msg.type === 'leave') {
+      ws.serializeAttachment({ role: 'replaced' } satisfies SocketMeta)
+      this.engine.leavePlayer(pid)
+      this.persistState()
+      this.broadcastAll()
+      try {
+        ws.close(1000, 'Left room')
+      } catch {}
+    } else if (msg.type === 'profile') {
       this.engine.updateProfile(pid, msg.name, msg.color)
+      const updated = this.engine.players.find((q) => q.id === pid && !q.bot)
+      if (updated) {
+        ws.serializeAttachment({
+          role: 'player',
+          playerId: updated.id,
+          token: updated.token,
+          name: updated.name,
+          color: updated.color,
+        } satisfies SocketMeta)
+      }
+      this.persistState()
       this.broadcastAll()
     } else if (msg.type === 'move') {
       this.engine.handleMove(pid, msg.x, msg.z, msg.yaw, msg.spd, !!msg.sprint, now)
@@ -263,10 +357,19 @@ export class GameRoom extends DurableObject {
   async webSocketClose(ws: WebSocket) {
     const meta = ws.deserializeAttachment() as SocketMeta | null
     if (meta?.role === 'player' && meta.playerId && this.engine) {
-      this.engine.setDisconnected(meta.playerId)
-      this.broadcastAll()
+      const stillConnected = this.ctx.getWebSockets().some((s) => {
+        if (s === ws) return false
+        const sm = s.deserializeAttachment() as SocketMeta | null
+        return sm?.role === 'player' && sm.playerId === meta.playerId
+      })
+      if (!stillConnected) {
+        this.engine.setDisconnected(meta.playerId)
+        this.persistState()
+        this.broadcastAll()
+      }
     }
-    if (this.ctx.getWebSockets().length <= 1) {
+    const remaining = this.ctx.getWebSockets().filter((s) => s !== ws).length
+    if (remaining === 0) {
       this.stopLoop()
     }
   }

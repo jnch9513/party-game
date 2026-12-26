@@ -42,6 +42,36 @@ export interface InternalPlayer {
   botNextActionAt: number
 }
 
+export interface PersistedPlayer {
+  id: string
+  token: string
+  name: string
+  color: string
+  bot: boolean
+  connected: boolean
+  alive: boolean
+  score: number
+  kills: number
+  npcKills: number
+  reason: string
+  killedBy: string
+  eliminatedAt: number
+}
+
+export interface PersistedRoomState {
+  code: string
+  hostToken: string
+  phase: Phase
+  mapId: MapId
+  mapSize: MapSize
+  cap: number
+  botFill: number
+  round: number
+  roundStart: number
+  winner?: RoomSnapshot['winner']
+  players: PersistedPlayer[]
+}
+
 interface InternalActor {
   slot: number
   playerId: string | null // null => innocent NPC
@@ -104,6 +134,142 @@ export class RoomEngine {
     this.hostToken = hostToken ?? crypto.randomUUID()
   }
 
+  toPersistedState(): PersistedRoomState {
+    const keepPlayers = this.phase === 'result' ? this.players : this.players.filter((p) => !p.bot)
+    return {
+      code: this.code,
+      hostToken: this.hostToken,
+      phase: this.phase,
+      mapId: this.mapId,
+      mapSize: this.mapSize,
+      cap: this.cap,
+      botFill: this.botFill,
+      round: this.round,
+      roundStart: this.roundStart,
+      winner: this.winner,
+      players: keepPlayers.map((p) => ({
+        id: p.id,
+        token: p.token,
+        name: p.name,
+        color: p.color,
+        bot: p.bot,
+        connected: p.connected,
+        alive: p.alive,
+        score: p.score,
+        kills: p.kills,
+        npcKills: p.npcKills,
+        reason: p.reason,
+        killedBy: p.killedBy,
+        eliminatedAt: p.eliminatedAt,
+      })),
+    }
+  }
+
+  static fromPersistedState(data: PersistedRoomState): RoomEngine {
+    const engine = new RoomEngine(data.code || 'ROOM', data.hostToken)
+    if (data.mapId === 'office' || data.mapId === 'christmas' || data.mapId === 'gas') {
+      engine.mapId = data.mapId
+    }
+    if (data.mapSize === 'compact' || data.mapSize === 'full') {
+      engine.mapSize = data.mapSize
+    }
+    if (Number.isInteger(data.cap)) {
+      engine.cap = clamp(data.cap, RULES.MIN_PLAYERS, RULES.MAX_PLAYERS)
+    }
+    if (Number.isInteger(data.botFill)) {
+      engine.botFill = clamp(data.botFill, 0, 6)
+    }
+    if (Number.isInteger(data.round)) {
+      engine.round = Math.max(0, data.round)
+    }
+    if (typeof data.roundStart === 'number') {
+      engine.roundStart = data.roundStart
+    }
+
+    const restoreResult = data.phase === 'result'
+    engine.phase = restoreResult ? 'result' : 'lobby'
+    if (restoreResult) {
+      engine.winner = data.winner
+    }
+
+    const srcPlayers = Array.isArray(data.players) ? data.players : []
+    for (const sp of srcPlayers) {
+      if (!restoreResult && sp.bot) continue
+      if (!sp.id) continue
+      engine.players.push({
+        id: sp.id,
+        token: sp.token || '',
+        name: sanitizeName(sp.name, '玩家'),
+        color: (PLAYER_COLORS as readonly string[]).includes(sp.color) ? sp.color : PLAYER_COLORS[engine.players.length % PLAYER_COLORS.length],
+        bot: !!sp.bot,
+        connected: !!sp.connected,
+        slot: -1,
+        alive: restoreResult ? !!sp.alive : true,
+        score: restoreResult ? Number(sp.score) || 0 : 0,
+        ammo: RULES.START_AMMO,
+        ammoEarnedTier: 0,
+        stamina: 100,
+        weaponDrawn: false,
+        weaponFlashUntil: 0,
+        lastStealAt: 0,
+        lastWhistleAt: 0,
+        lastShootAt: 0,
+        lastStabAt: 0,
+        kills: restoreResult ? Number(sp.kills) || 0 : 0,
+        npcKills: restoreResult ? Number(sp.npcKills) || 0 : 0,
+        penaltyUntil: 0,
+        reason: restoreResult ? sp.reason || '' : '',
+        killedBy: restoreResult ? sp.killedBy || '' : '',
+        eliminatedAt: restoreResult ? Number(sp.eliminatedAt) || 0 : 0,
+        botNextActionAt: 0,
+      })
+    }
+    return engine
+  }
+
+  ensureHydratedPlayer(opts: { id: string; token: string; name?: string; color?: string }) {
+    if (this.players.some((p) => p.id === opts.id || (opts.token && !p.bot && p.token === opts.token))) {
+      return
+    }
+    const humans = this.players.filter((p) => !p.bot)
+    const usedColors = new Set(humans.map((p) => p.color))
+    const fallbackColor = PLAYER_COLORS.find((c) => !usedColors.has(c)) ?? PLAYER_COLORS[humans.length % PLAYER_COLORS.length]
+    const color = opts.color && (PLAYER_COLORS as readonly string[]).includes(opts.color) ? opts.color : fallbackColor
+    let baseName = sanitizeName(opts.name, `玩家${humans.length + 1}`)
+    let finalName = baseName
+    let suffix = 2
+    while (humans.some((p) => p.name === finalName)) {
+      finalName = `${[...baseName].slice(0, 8).join('')}${suffix++}`
+    }
+    this.players.push({
+      id: opts.id,
+      token: opts.token,
+      name: finalName,
+      color,
+      bot: false,
+      connected: true,
+      slot: -1,
+      alive: true,
+      score: 0,
+      ammo: RULES.START_AMMO,
+      ammoEarnedTier: 0,
+      stamina: 100,
+      weaponDrawn: false,
+      weaponFlashUntil: 0,
+      lastStealAt: 0,
+      lastWhistleAt: 0,
+      lastShootAt: 0,
+      lastStabAt: 0,
+      kills: 0,
+      npcKills: 0,
+      penaltyUntil: 0,
+      reason: '',
+      killedBy: '',
+      eliminatedAt: 0,
+      botNextActionAt: 0,
+    })
+  }
+
   get map(): MapData {
     return getMap(this.mapId, this.mapSize)
   }
@@ -127,8 +293,16 @@ export class RoomEngine {
       const existing = this.players.find((p) => !p.bot && p.token === opts.token)
       if (existing) {
         existing.connected = true
-        if (this.phase === 'lobby' && opts.name) {
-          existing.name = sanitizeName(opts.name, existing.name)
+        if (this.phase === 'lobby') {
+          if (opts.name) {
+            const clean = sanitizeName(opts.name, existing.name)
+            if (!this.players.some((q) => q !== existing && !q.bot && q.name === clean)) {
+              existing.name = clean
+            }
+          }
+          if (opts.color && (PLAYER_COLORS as readonly string[]).includes(opts.color)) {
+            existing.color = opts.color
+          }
         }
         return { player: existing }
       }
@@ -201,6 +375,15 @@ export class RoomEngine {
   setDisconnected(playerId: string) {
     const p = this.players.find((q) => q.id === playerId && !q.bot)
     if (p) p.connected = false
+  }
+
+  leavePlayer(playerId: string) {
+    if (this.phase === 'lobby') {
+      const idx = this.players.findIndex((p) => p.id === playerId && !p.bot)
+      if (idx >= 0) this.players.splice(idx, 1)
+    } else {
+      this.setDisconnected(playerId)
+    }
   }
 
   kickPlayer(playerId: string) {

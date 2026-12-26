@@ -10,6 +10,7 @@ export class WebSocketTransport implements GameTransport {
   private ws: WebSocket | null = null
   private closed = false
   private retryTimer: ReturnType<typeof setTimeout> | null = null
+  private pingTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(
     private code: string,
@@ -24,21 +25,41 @@ export class WebSocketTransport implements GameTransport {
     this.connect()
   }
 
+  private clearPing() {
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer)
+      this.pingTimer = null
+    }
+  }
+
   private connect() {
     if (this.closed) return
+    this.clearPing()
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
     const ws = new WebSocket(`${proto}//${location.host}/ws/${this.code}`)
     this.ws = ws
 
     ws.addEventListener('open', () => {
+      if (this.ws !== ws || this.closed) return
       this.handlers.onStatus(true)
       ws.send(JSON.stringify({ type: 'hello', ...this.hello }))
+      // Lightweight keepalive answered automatically by Cloudflare WebSocket Hibernation without waking DO
+      this.pingTimer = setInterval(() => {
+        if (this.ws === ws && ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send('ping')
+          } catch {}
+        }
+      }, 25_000)
     })
 
     ws.addEventListener('message', (ev) => {
+      if (this.ws !== ws) return
+      const text = String(ev.data)
+      if (text === 'pong') return
       let data: { type: string; [k: string]: unknown }
       try {
-        data = JSON.parse(String(ev.data))
+        data = JSON.parse(text)
       } catch {
         return
       }
@@ -59,6 +80,8 @@ export class WebSocketTransport implements GameTransport {
     })
 
     ws.addEventListener('close', (ev) => {
+      if (this.ws !== ws) return
+      this.clearPing()
       this.handlers.onStatus(false)
       if (this.closed || ev.code >= 4000) return
       this.retryTimer = setTimeout(() => this.connect(), 1200)
@@ -77,6 +100,7 @@ export class WebSocketTransport implements GameTransport {
 
   close() {
     this.closed = true
+    this.clearPing()
     if (this.retryTimer) clearTimeout(this.retryTimer)
     try {
       this.ws?.close(1000)

@@ -214,4 +214,5 @@ export type ClientMsg =
   | { type: 'shoot'; yaw: number; targetSlot?: number }
   | { type: 'stab'; yaw: number; targetSlot?: number }
   | { type: 'emote' }
+  | { type: 'leave' }
   | { type: 'ping'; t: number }

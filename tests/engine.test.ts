@@ -185,3 +185,58 @@ for (let step = 0; step < 6000 && sim.phase !== 'result'; step++) {
 assert.equal(sim.phase, 'result', '6-player full-map bot match must finish cleanly')
 assert(sim.winner, 'Match must crown a winner')
 console.log(`PASS 6-player full-map simulation finished cleanly (winner: ${sim.winner.name}, score: ${sim.winner.score})`)
+
+// 4. Multi-phone join across Cloudflare Durable Object WebSocket Hibernation (Phone A -> hibernate -> Phone B)
+{
+  const live = new RoomEngine('QRAB', 'host-tok-1')
+  live.setConfig({ mapId: 'christmas', cap: 7, botFill: 0 })
+
+  const phoneA = live.joinPlayer({ name: '電話A', color: '#51f2c5' })
+  assert(phoneA.player, 'Phone A must join lobby')
+
+  // Simulate Cloudflare DO Hibernation: serialize to SQLite JSON and wake up a fresh RoomEngine!
+  const persistedJson = JSON.stringify(live.toPersistedState())
+  const woken = RoomEngine.fromPersistedState(JSON.parse(persistedJson))
+  assert.equal(woken.mapId, 'christmas', 'Map config must survive DO hibernation')
+  assert.equal(woken.players.length, 1, 'Phone A must survive DO hibernation')
+  assert.equal(woken.players[0].id, phoneA.player.id)
+
+  // Phone B scans QR code after hibernation -> must NOT kick Phone A!
+  const phoneB = woken.joinPlayer({ name: '電話B', color: '#ff6b8b' })
+  assert(phoneB.player, 'Phone B must join lobby')
+  assert.equal(woken.players.length, 2, 'Both Phone A and Phone B must remain in room')
+  assert.notEqual(phoneA.player.id, phoneB.player.id)
+
+  // Phone C scans with same name as Phone A -> auto-deduped, neither A nor B kicked!
+  const phoneC = woken.joinPlayer({ name: '電話A', color: '#ffd03b' })
+  assert(phoneC.player && phoneC.player.name === '電話A2')
+  assert.equal(woken.players.length, 3)
+
+  // Phone A snapshot still recognizes itself after Phone B & C joined
+  const snapA = woken.getSnapshot({ role: 'player', playerId: phoneA.player.id })
+  const snapB = woken.getSnapshot({ role: 'player', playerId: phoneB.player.id })
+  const snapHost = woken.getSnapshot({ role: 'host' })
+  assert.equal(snapA.me, phoneA.player.id)
+  assert.equal(snapB.me, phoneB.player.id)
+  assert.equal(snapHost.players.length, 3)
+
+  // Phone C leaves cleanly in lobby -> leaves Phone A & B intact
+  woken.leavePlayer(phoneC.player.id)
+  assert.equal(woken.players.length, 2)
+
+  // Defense-in-depth socket attachment recovery if a player socket survived wake-up
+  woken.ensureHydratedPlayer({ id: 'sock9999', token: 'tok9999', name: '補回玩家', color: '#a892ff' })
+  assert.equal(woken.players.length, 3)
+  woken.leavePlayer('sock9999')
+
+  // Starting match includes BOTH Phone A and Phone B with valid actor slots
+  const st = woken.startMatch(3_000_000, 77)
+  assert(st.ok, '2-phone match must start cleanly')
+  const playA = woken.getSnapshot({ role: 'player', playerId: phoneA.player.id }, 3_000_000)
+  const playB = woken.getSnapshot({ role: 'player', playerId: phoneB.player.id }, 3_000_000)
+  assert(playA.mySlot !== undefined && playA.self, 'Phone A must have actor slot in match')
+  assert(playB.mySlot !== undefined && playB.self, 'Phone B must have actor slot in match')
+  assert.notEqual(playA.mySlot, playB.mySlot)
+  console.log('PASS DO hibernation & multi-phone QR join: Phone A survives hibernation when Phone B joins')
+}
+
