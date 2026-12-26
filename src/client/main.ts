@@ -43,8 +43,11 @@ let bannerUntil = 0
 let flashKind: '' | 'bad' | 'good' = ''
 let flashUntil = 0
 
-// Active arena runtime
+// Active arena & home preview runtime
 let arenaScene: ArenaScene | null = null
+let homePreviewScene: ArenaScene | null = null
+let homeRafId = 0
+let homeLastTs = 0
 let controls: GameControls | null = null
 let rafId = 0
 let localPose = { x: 0, z: 0, yaw: 0, pitch: -0.06, spd: 0, initialized: false }
@@ -85,7 +88,15 @@ async function requestWakeLock() {
   } catch {}
 }
 
+function cleanupHomePreview() {
+  if (homeRafId) cancelAnimationFrame(homeRafId)
+  homeRafId = 0
+  homePreviewScene?.dispose()
+  homePreviewScene = null
+}
+
 function cleanupArena() {
+  cleanupHomePreview()
   if (rafId) cancelAnimationFrame(rafId)
   rafId = 0
   sfx.stopBgm()
@@ -130,7 +141,7 @@ function findRoomZoneName(mapId: MapId, mapSize: 'compact' | 'full', x: number, 
   for (const zone of map.zones) {
     if (Math.abs(x - zone.x) <= zone.w && Math.abs(z - zone.z) <= zone.d) return zone.name
   }
-  return mapId === 'christmas' ? '聖誕樹大廳' : mapId === 'office' ? '中央辦公區' : '主通道'
+  return mapId === 'christmas' ? '聖誕樹大廳' : mapId === 'office' ? '開放工作區' : '油站前庭'
 }
 
 // ── Screens ──────────────────────────────────────────────────────────
@@ -140,7 +151,9 @@ function renderHome() {
   currentScreen = 'home'
   root.innerHTML = `
     <div class="shell home">
-      <div class="snow-bg" aria-hidden="true"></div>
+      <canvas id="home-gl"></canvas>
+      <canvas id="home-fx"></canvas>
+      <div class="home-scrim" aria-hidden="true"></div>
       <header class="brand">
         <div class="badge-pill">🎄 聖誕派對版 · STEAL OR DIE</div>
         <h1 class="title">扮嘢大作戰</h1>
@@ -177,11 +190,29 @@ function renderHome() {
     </div>
   `
 
+  // Start live orbiting 3D diorama background!
+  const hgl = document.getElementById('home-gl') as HTMLCanvasElement | null
+  const hfx = document.getElementById('home-fx') as HTMLCanvasElement | null
+  if (hgl && hfx) {
+    try {
+      homePreviewScene = new ArenaScene(hgl, hfx)
+      homeLastTs = performance.now()
+      const loopHome = (ts: number) => {
+        if (currentScreen !== 'home' || !homePreviewScene) return
+        homeRafId = requestAnimationFrame(loopHome)
+        const dt = clamp((ts - homeLastTs) / 1000, 0.001, 0.06)
+        homeLastTs = ts
+        homePreviewScene.renderPreview(getMap(selectedMap, 'full'), ts, dt)
+      }
+      homeRafId = requestAnimationFrame(loopHome)
+    } catch {}
+  }
+
   root.querySelectorAll<HTMLButtonElement>('.map-chip').forEach((btn) => {
     btn.onclick = () => {
       sfx.unlock()
       selectedMap = btn.dataset.map as MapId
-      renderHome()
+      root.querySelectorAll('.map-chip').forEach((c) => c.classList.toggle('active', c === btn))
     }
   })
 
@@ -474,6 +505,7 @@ function handleEventFX(ev: GameEvent, s: RoomSnapshot) {
 // ── Lobby Screen ────────────────────────────────────────────────────
 
 function renderLobby(s: RoomSnapshot) {
+  cleanupHomePreview()
   currentScreen = 'lobby'
   const joinUrl = `${location.origin}/?room=${s.code}`
 
@@ -704,7 +736,10 @@ function mountArena(s: RoomSnapshot) {
                </div>
 
                <div class="act-cluster">
-                 <button class="act-btn holster" id="act-holster" hidden>⬇️<small>收槍</small></button>
+                 <div class="act-sub-row">
+                   <button class="act-btn emote" id="act-emote">🎭<small>扮嘢</small></button>
+                   <button class="act-btn holster" id="act-holster" hidden>⬇️<small>收槍</small></button>
+                 </div>
                  <button class="act-btn sprint" id="act-sprint">🏃<small id="sprint-lbl">奔跑</small></button>
                  <button class="act-btn stab" id="act-stab">🔪<small id="stab-lbl">刺殺</small></button>
                  <button class="act-btn gun" id="act-gun">🔫<small id="gun-lbl">拔槍</small></button>
@@ -808,6 +843,12 @@ function mountArena(s: RoomSnapshot) {
       }
     }
 
+    const doEmote = () => {
+      if (!snap || snap.phase !== 'play' || !snap.self?.alive) return
+      transport?.send({ type: 'emote' })
+      toast('🎭 裝作自然聊天／參觀中…', 1300)
+    }
+
     const doGunToggle = () => {
       if (!snap || snap.phase !== 'play' || !snap.self?.alive) return
       if (snap.self.penaltyIn > 0) return
@@ -827,6 +868,7 @@ function mountArena(s: RoomSnapshot) {
       onGunPrimary: doGunPrimary,
       onGunToggle: doGunToggle,
       onCamToggle: toggleCam,
+      onEmote: doEmote,
     })
 
     // Instant multi-touch pointerdown bindings: walk + look + act ALL simultaneously!
@@ -834,6 +876,7 @@ function mountArena(s: RoomSnapshot) {
     bindInstantTap(document.getElementById('act-stab'), doStab)
     bindInstantTap(document.getElementById('act-gun'), doGunPrimary)
     bindInstantTap(document.getElementById('act-holster'), doHolster)
+    bindInstantTap(document.getElementById('act-emote'), doEmote)
     bindInstantTap(document.getElementById('act-sprint'), () => {
       if (!controls) return
       if (snap?.self && snap.self.penaltyIn > 0) {

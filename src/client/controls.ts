@@ -33,6 +33,7 @@ export class GameControls {
       onGunPrimary: () => void
       onGunToggle: () => void
       onCamToggle: () => void
+      onEmote?: () => void
     }
   ) {
     const sig = this.abort.signal
@@ -47,6 +48,7 @@ export class GameControls {
         if (k === 'KeyE') callbacks.onSteal()
         else if (k === 'KeyQ' || k === 'KeyF') callbacks.onStab()
         else if (k === 'KeyR') callbacks.onGunToggle()
+        else if (k === 'KeyC') callbacks.onEmote?.()
         else if (k === 'Space') {
           e.preventDefault()
           callbacks.onGunPrimary()

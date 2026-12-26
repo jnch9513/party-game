@@ -254,6 +254,9 @@ export class GameRoom extends DurableObject {
       if (this.engine.handleStab(pid, msg.yaw, msg.targetSlot, now)) {
         this.broadcastAll()
       }
+    } else if (msg.type === 'emote') {
+      this.engine.handleEmote(pid, now)
+      this.broadcastAll()
     }
   }
 

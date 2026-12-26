@@ -16,16 +16,16 @@ export const RULES = {
   START_AMMO: 2,
   MAX_AMMO: 3,
   AMMO_REFILL_SCORE: 6, // Bonus bullet every 6 stolen points (up to MAX_AMMO)
-  NPC_WALK_SPEED: 1.85,
-  PLAYER_WALK_SPEED: 2.15,
-  PLAYER_SPRINT_SPEED: 3.65,
-  STAMINA_DRAIN_PER_SEC: 34,
-  STAMINA_REGEN_PER_SEC: 18,
+  NPC_WALK_SPEED: 2.05,
+  PLAYER_WALK_SPEED: 2.35,
+  PLAYER_SPRINT_SPEED: 4.05,
+  STAMINA_DRAIN_PER_SEC: 30,
+  STAMINA_REGEN_PER_SEC: 20,
   MIN_PLAYERS: 2,
   MAX_PLAYERS: 10,
   DEFAULT_CAP: 7,
-  STEAL_SOUND_RANGE: 8.5,
-  WHISTLE_SOUND_RANGE: 11.0,
+  STEAL_SOUND_RANGE: 9.5,
+  WHISTLE_SOUND_RANGE: 13.0,
   NPC_KILL_PENALTY_SCORE: 2, // Lose 2 hidden points when killing an innocent NPC
   NPC_KILL_PENALTY_MS: 5_000, // 5s weapon lock + red exposure + no sprint
   HOT_LOOT_ROTATE_MS: 18_000, // Spotlight bonus loot rotates every 18s
@@ -36,8 +36,8 @@ export const clamp = (v: number, lo: number, hi: number): number => Math.min(hi,
 export const dist2 = (ax: number, az: number, bx: number, bz: number): number => Math.hypot(ax - bx, az - bz)
 
 export function npcCountForLobby(playerCount: number, size: 'compact' | 'full'): number {
-  const base = size === 'compact' ? 14 : 22
-  return Math.min(34, base + Math.max(2, playerCount))
+  const base = size === 'compact' ? 20 : 28
+  return Math.min(40, base + Math.max(2, playerCount))
 }
 
 export function findNearestLoot(

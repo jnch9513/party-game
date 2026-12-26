@@ -21,7 +21,29 @@ export interface RectBox {
   w: number // half-width
   d: number // half-depth
   h: number // height in meters
-  kind: 'wall' | 'glass' | 'desk' | 'table' | 'counter' | 'rack' | 'tree' | 'pump' | 'van' | 'sofa' | 'pillar' | 'shelf' | 'fireplace'
+  kind:
+    | 'wall'
+    | 'glass'
+    | 'desk'
+    | 'table'
+    | 'counter'
+    | 'rack'
+    | 'tree'
+    | 'pump'
+    | 'van'
+    | 'sofa'
+    | 'pillar'
+    | 'shelf'
+    | 'fireplace'
+    | 'piano'
+    | 'kitchen'
+    | 'fridge'
+    | 'bookshelf'
+    | 'barrel'
+    | 'plant'
+    | 'cubicle'
+    | 'car'
+    | 'vending'
   color?: number
   blocksSight: boolean
 }
@@ -83,7 +105,7 @@ export interface ActorSnapshot {
   deathAt: number
   deathDir: number
   weapon: 0 | 1 | 2 // 0=none, 1=gun drawn, 2=stabbing
-  action: 0 | 1 | 2 // 0=none, 1=stealing, 2=whistling
+  action: 0 | 1 | 2 | 3 // 0=none, 1=stealing, 2=whistling, 3=blending/chatting
   penalty?: boolean // exposed red alert after killing an innocent NPC
   variant: number
   // Host-only fields (stripped before sending to player phones!)
@@ -191,4 +213,5 @@ export type ClientMsg =
   | { type: 'draw'; drawn: boolean }
   | { type: 'shoot'; yaw: number; targetSlot?: number }
   | { type: 'stab'; yaw: number; targetSlot?: number }
+  | { type: 'emote' }
   | { type: 'ping'; t: number }

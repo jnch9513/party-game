@@ -4,14 +4,31 @@ import { getMap, isFreePoint } from '../src/shared/maps'
 import { RULES, shortestPath } from '../src/shared/rules'
 import type { MapId, MapSize } from '../src/shared/types'
 
-// 1. Verify all 6 map configurations (3 themes x 2 sizes)
+// 1. Verify all 6 large asymmetric multi-room map configurations (3 themes x 2 sizes)
 for (const id of ['office', 'christmas', 'gas'] as MapId[]) {
   for (const size of ['compact', 'full'] as MapSize[]) {
     const map = getMap(id, size)
-    assert(map.loot.length >= 14, `${id}:${size} should have >=14 loot items, got ${map.loot.length}`)
-    assert(map.waypoints.length >= 20, `${id}:${size} should have >=20 waypoints, got ${map.waypoints.length}`)
+    assert(map.halfW >= 17, `${id}:${size} should be a large map (halfW >= 17), got ${map.halfW}`)
+    assert(map.zones.length >= 6, `${id}:${size} should have >=6 distinct rooms, got ${map.zones.length}`)
+    assert(map.loot.length >= 18, `${id}:${size} should have >=18 grounded loot items, got ${map.loot.length}`)
+    assert(map.waypoints.length >= 30, `${id}:${size} should have >=30 waypoints, got ${map.waypoints.length}`)
     for (const wp of map.waypoints) {
       assert(isFreePoint(map.boxes, map.halfW, map.halfD, wp.x, wp.z, 0.34), `Waypoint blocked on ${id}:${size}`)
+    }
+    // Verify EVERY single loot item is physically grounded on real furniture (or tree skirt) AND reachable!
+    for (const item of map.loot) {
+      const onTreeSkirt = id === 'christmas' && item.y <= 0.25 && Math.hypot(item.x, item.z) <= 2.1
+      const onFurniture = map.boxes.some(
+        (b) =>
+          b.kind !== 'wall' &&
+          b.kind !== 'glass' &&
+          Math.abs(item.x - b.x) <= b.w + 0.05 &&
+          Math.abs(item.z - b.z) <= b.d + 0.05 &&
+          Math.abs(item.y - (b.h + 0.14)) <= 0.05
+      )
+      assert(onTreeSkirt || onFurniture, `Loot "${item.label}" at (${item.x},${item.y},${item.z}) on ${id}:${size} is floating/ungrounded!`)
+      const reachable = map.waypoints.some((w) => Math.hypot(w.x - item.x, w.z - item.z) <= RULES.STEAL_RANGE + 0.25)
+      assert(reachable, `Loot "${item.label}" at (${item.x},${item.z}) on ${id}:${size} is not reachable from any waypoint!`)
     }
     // Check strong connectivity of waypoint graph (every room reachable!)
     const seen = new Set<number>([0])
@@ -34,7 +51,7 @@ for (const id of ['office', 'christmas', 'gas'] as MapId[]) {
     assert(samplePath.length >= 2, `Shortest path failed on ${id}:${size}`)
   }
 }
-console.log('PASS all 6 multi-room maps: collision-free waypoints, 100% connected rooms, rich loot')
+console.log('PASS all 6 large multi-room maps: 100% connected rooms, 100% grounded & reachable loot')
 
 // 2. Verify Act Normal: Steal or Die core loop, TV vs Phone privacy, 60s elimination, gun/stab/stamina
 let now = 1_000_000

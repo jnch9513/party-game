@@ -54,7 +54,7 @@ interface InternalActor {
   deathDir: number
   weapon: 0 | 1 | 2
   weaponUntil: number
-  action: 0 | 1 | 2
+  action: 0 | 1 | 2 | 3
   actionUntil: number
   variant: number
   // NPC/Bot patrol state
@@ -439,7 +439,11 @@ export class RoomEngine {
       actor.pathPos++
       if (actor.pathPos >= actor.path.length) {
         actor.spd = 0
-        actor.pauseUntil = now + (dest.pause ? 1800 + this.rng() * 3200 : 400 + this.rng() * 1200)
+        actor.pauseUntil = now + (dest.pause ? 2000 + this.rng() * 3400 : 400 + this.rng() * 1200)
+        if (dest.pause && this.rng() < 0.55) {
+          actor.action = 3
+          actor.actionUntil = now + 2200
+        }
       }
     } else {
       const desiredYaw = Math.atan2(dx, dz)
@@ -757,6 +761,19 @@ export class RoomEngine {
       actor.weapon = p.weaponDrawn ? 1 : 0
       actor.weaponUntil = 0
     }
+  }
+
+  handleEmote(playerId: string, now = Date.now()) {
+    if (this.phase !== 'play') return
+    const p = this.players.find((q) => q.id === playerId)
+    if (!p || !p.alive) return
+    const actor = this.actors[p.slot]
+    if (!actor || !actor.alive) return
+    p.weaponDrawn = false
+    actor.weapon = 0
+    actor.weaponUntil = 0
+    actor.action = 3
+    actor.actionUntil = now + 2400
   }
 
   private resolveTarget(
