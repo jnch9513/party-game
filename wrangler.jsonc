@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "party-game",
-  "main": "worker/index.ts",
+  "main": "src/worker/index.ts",
   "compatibility_date": "2026-12-26",
   "compatibility_flags": ["nodejs_compat"],
   "observability": {
@@ -14,12 +14,18 @@
     "directory": "./public",
     "binding": "ASSETS"
   },
-  "d1_databases": [
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "ROOMS",
+        "class_name": "GameRoom"
+      }
+    ]
+  },
+  "migrations": [
     {
-      "binding": "DB",
-      "database_name": "party-game-db",
-      "database_id": "8bdcc4f7-11d9-40c3-accc-9bfe1b9a16bb",
-      "migrations_dir": "drizzle"
+      "tag": "v1",
+      "new_sqlite_classes": ["GameRoom"]
     }
   ]
 }

@@ -1,17 +1,22 @@
 {
   "name": "party-game",
-  "version": "5.0.0",
+  "version": "6.0.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "bundle": "sh game/bundle.sh",
-    "test": "node game/test.mjs && node game/test-motion.mjs && node game/test-storage.mjs",
-    "dev": "wrangler dev",
-    "deploy": "sh game/bundle.sh && wrangler deploy",
+    "build:client": "esbuild src/client/main.ts --bundle --format=esm --minify --outfile=public/app.js",
+    "build:worker": "wrangler deploy --dry-run --minify --outdir dist-worker",
+    "build": "npm run build:client && npm run build:worker",
+    "test": "esbuild tests/engine.test.ts --bundle --platform=node --format=esm --outfile=/tmp/engine.test.mjs && node /tmp/engine.test.mjs",
+    "dev": "npm run build:client && wrangler dev",
+    "deploy": "npm run build:client && wrangler deploy",
     "cf-typegen": "wrangler types"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260515.1",
+    "@types/three": "^0.183.0",
+    "esbuild": "^0.28.2",
+    "three": "^0.183.0",
     "typescript": "^5.9.3",
     "wrangler": "^4.92.0"
   }
